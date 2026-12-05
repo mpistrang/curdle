@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!--
+  Source for public/og-image.png, the picture shown in link previews (Slack,
+  iMessage, etc.). It borrows the live glass-of-milk scene from index.html so
+  the preview always matches the game. Regenerate with:  npm run og-image
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/public/styles.css">
+<style>
+  /* Square, because Slack and most chat apps show the preview as a square thumbnail. */
+  html, body { width: 800px; height: 800px; margin: 0; overflow: hidden; }
+  body { display: grid; place-items: center; }
+  .scene-wrap svg { width: 500px; height: 750px; overflow: visible; transform: translateY(-85px); }
+  /* hold the scene still: no bobbing or sloshing in a screenshot */
+  #lemon, #wave, #face { animation: none !important; }
+</style>
+</head>
+<body>
+  <div class="scene-wrap" id="wrap"></div>
+<script>
+  // Pull the scene out of the real page, then pose it: lemon close, milk nervous.
+  fetch('/public/index.html').then((r) => r.text()).then((html) => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const svg = doc.getElementById('scene');
+    svg.dataset.step = 4;
+    svg.style.setProperty('--step', 4);
+    svg.querySelector('#lemon').setAttribute('transform', 'rotate(-12)');
+    svg.querySelector('#mouth').setAttribute('d', 'M93 232 Q96.5 229 100 232 Q103.5 235 107 232');
+    document.getElementById('wrap').append(svg);
+  });
+</script>
+</body>
+</html>
