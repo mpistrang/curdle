@@ -406,3 +406,8 @@ if (preset) {
     }
   } catch { /* storage blocked: skip the first-visit help */ }
 }
+
+// Installable app: the service worker caches the game so it works offline.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { /* still playable online */ });
+}

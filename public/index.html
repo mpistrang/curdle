@@ -7,7 +7,7 @@
   <meta name="description" content="Guess the five-letter word before the lemon drops into the milk.">
   <meta name="theme-color" content="#dfe9f1">
   <!-- Link previews (Slack, iMessage, etc.). Image URLs must be absolute.
-       The image is made from scripts/og-image.html: npm run og-image -->
+       The image is made from scripts/og-image.html: npm run images -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://curdle.onrender.com/">
   <meta property="og:title" content="Curdle">
@@ -18,9 +18,15 @@
   <meta property="og:image:alt" content="A cartoon glass of milk looking nervously up at a lemon slice hanging above it.">
   <meta name="twitter:card" content="summary">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Installable app (PWA): manifest for Android/desktop, the apple-* tags for iOS. -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="Curdle">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <!-- Font is self-hosted so the installed app works offline. -->
+  <link rel="preload" href="fonts/fredoka-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>

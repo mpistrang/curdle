@@ -32,7 +32,11 @@ npm test    # node --test: scoring rules, stats, word lists
 | `public/js/words.js` | Generated word lists. Do not edit by hand |
 | `scripts/answers.txt` | Hand-picked answer words (common words only) |
 | `scripts/build-words.mjs` | Rebuilds `words.js`: `npm run words` |
-| `render.yaml` | Render Blueprint for a static site |
+| `public/sw.js` | Service worker: caches the game so the installed app works offline |
+| `public/manifest.webmanifest` | App name, icons and colours for installing to a home screen |
+| `public/fonts/` | Fredoka (SIL Open Font License), self-hosted so offline works |
+| `scripts/og-image.html` | Source for the link-preview image and app icons: `npm run images` |
+| `render.yaml` | Render Blueprint for a static site, including security headers |
 
 ### Word lists
 
@@ -50,6 +54,18 @@ committed, so deploying does not.
 
 Stats are stored in the browser (`localStorage`). Refreshing mid-game gives a new
 word and is not counted as a loss.
+
+## Install as an app
+
+Curdle is a PWA, so it can live on a home screen and play offline.
+
+- **iPhone (Safari):** Share button → **Add to Home Screen**.
+- **Android (Chrome):** menu → **Add to Home screen** / **Install app**.
+
+The service worker fetches from the network first and falls back to its cache,
+so a new deploy shows up the next time the app is opened online. If you add a
+file the game needs offline, list it in `PRECACHE` in `public/sw.js` and bump
+`VERSION`.
 
 ## Deploy to Render
 

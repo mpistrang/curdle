@@ -7,6 +7,6 @@
     "start": "npx --yes serve public -l 5173",
     "test": "node --test",
     "words": "node scripts/build-words.mjs",
-    "og-image": "sh scripts/og-image.sh"
+    "images": "sh scripts/images.sh"
   }
 }

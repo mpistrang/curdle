@@ -1,5 +1,15 @@
 /* Curdle — palette is drawn from the scene itself: fridge-light blue,
    milk, lemon, and the grey-yellow of milk gone wrong. */
+/* Fredoka (SIL Open Font License), Latin subset, variable weight 400-700.
+   Self-hosted rather than loaded from Google so the installed app works offline. */
+@font-face {
+  font-family: 'Fredoka';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('fonts/fredoka-latin.woff2') format('woff2');
+}
+
 :root {
   --sky: #dfe9f1;        /* page: cool fridge light */
   --sky-deep: #c9d9e6;
@@ -52,7 +62,8 @@ button:focus-visible, .key:focus-visible { outline: 3px solid var(--ink); outlin
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 16px 4px;
+  /* When installed on an iPhone, keep the header clear of the status bar and notch. */
+  padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 4px max(16px, env(safe-area-inset-left));
   max-width: 940px;
   width: 100%;
   margin: 0 auto;
