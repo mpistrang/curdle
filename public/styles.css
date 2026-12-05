@@ -24,6 +24,10 @@
 
 html, body { height: 100%; }
 
+/* Fast taps on the keyboard read as double-tap-to-zoom on iOS. `manipulation`
+   turns that gesture off but keeps pinch-zoom, so the page stays zoomable. */
+html { touch-action: manipulation; }
+
 body {
   margin: 0;
   background: var(--sky);
