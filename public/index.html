@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Curdle</title>
+  <meta name="description" content="Guess the five-letter word before the lemon drops into the milk.">
+  <meta name="theme-color" content="#dfe9f1">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1 class="wordmark">Curdle</h1>
+    <div class="top-actions">
+      <button class="icon-btn" id="help-btn" aria-label="How to play">?</button>
+      <button class="icon-btn" id="stats-btn" aria-label="Your stats">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6" /></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- The scene: a glass of milk with a lemon slice that lowers on every miss.
+         Decorative; its state is announced through #status instead. -->
+    <section class="scene" aria-hidden="true">
+      <svg id="scene" viewBox="0 0 200 300" data-step="0">
+        <defs>
+          <clipPath id="glass-inside">
+            <path d="M53 137 H147 L137 285 Q136 289 132 289 H68 Q64 289 63 285 Z" />
+          </clipPath>
+        </defs>
+
+        <!-- glass back wall -->
+        <path class="glass-back" d="M48 134 H152 L141 288 Q140 294 134 294 H66 Q60 294 59 288 Z" />
+
+        <!-- lemon slice -->
+        <g id="lemon-pos">
+          <g id="lemon">
+            <circle r="20" class="rind" />
+            <circle r="17.6" class="pith" />
+            <circle r="15.6" class="flesh" />
+            <g class="segments">
+              <path d="M0 0 L0 -15.6 M0 0 L11 -11 M0 0 L15.6 0 M0 0 L11 11 M0 0 L0 15.6 M0 0 L-11 11 M0 0 L-15.6 0 M0 0 L-11 -11" />
+            </g>
+            <circle r="2.4" class="pith" />
+          </g>
+          <g id="drips"></g>
+        </g>
+
+        <!-- milk, clipped to the inside of the glass -->
+        <g clip-path="url(#glass-inside)">
+          <g id="milk">
+            <rect x="40" y="172" width="120" height="130" class="milk-body" />
+            <path id="wave" class="milk-body"
+              d="M0 172 q10 -3.5 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 v10 H0 Z" />
+            <g id="curds">
+              <circle cx="76" cy="205" r="6" /><circle cx="102" cy="226" r="8" />
+              <circle cx="124" cy="200" r="5" /><circle cx="88" cy="252" r="7" />
+              <circle cx="118" cy="262" r="6" /><circle cx="70" cy="234" r="4" />
+              <circle cx="110" cy="186" r="4" /><circle cx="94" cy="276" r="5" />
+            </g>
+          </g>
+          <!-- face lives in the milk -->
+          <g id="face">
+            <g id="eyes">
+              <ellipse class="eye" cx="88" cy="214" rx="3" ry="3.6" />
+              <ellipse class="eye" cx="112" cy="214" rx="3" ry="3.6" />
+            </g>
+            <path id="mouth" class="mouth" d="M93 229 Q100 235 107 229" />
+            <g id="cheeks">
+              <ellipse cx="80" cy="226" rx="5" ry="3" /><ellipse cx="120" cy="226" rx="5" ry="3" />
+            </g>
+          </g>
+        </g>
+
+        <g id="splash">
+          <circle cx="92" cy="166" r="3" /><circle cx="108" cy="164" r="2.6" />
+          <circle cx="84" cy="168" r="2" /><circle cx="116" cy="168" r="2.2" />
+        </g>
+        <g id="sparkles">
+          <path d="M70 150 l2 -6 l2 6 l6 2 l-6 2 l-2 6 l-2 -6 l-6 -2 z" />
+          <path d="M128 146 l1.5 -4.5 l1.5 4.5 l4.5 1.5 l-4.5 1.5 l-1.5 4.5 l-1.5 -4.5 l-4.5 -1.5 z" />
+          <path d="M150 196 l1.5 -4.5 l1.5 4.5 l4.5 1.5 l-4.5 1.5 l-1.5 4.5 l-1.5 -4.5 l-4.5 -1.5 z" />
+        </g>
+
+        <!-- glass front: outline and a highlight streak -->
+        <path class="glass-front" d="M48 134 H152 L141 288 Q140 294 134 294 H66 Q60 294 59 288 Z" />
+        <path class="glass-shine" d="M60 146 L68 276" />
+      </svg>
+    </section>
+
+    <section class="play">
+      <div id="board" class="board" role="grid" aria-label="Guesses"></div>
+      <div id="keyboard" class="keyboard" aria-label="Keyboard"></div>
+    </section>
+  </main>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <p id="status" class="visually-hidden" aria-live="polite"></p>
+
+  <dialog id="help" class="sheet">
+    <h2>How to play</h2>
+    <p>Guess the five-letter word in six tries. Every miss lowers the lemon toward the milk. Run out of guesses and it curdles.</p>
+    <div class="legend">
+      <div><span class="tile mini" data-state="correct">L</span> Right letter, right spot</div>
+      <div><span class="tile mini" data-state="present">E</span> In the word, wrong spot</div>
+      <div><span class="tile mini" data-state="absent">M</span> Not in the word</div>
+    </div>
+    <p class="muted">You get a new word every time you load the page.</p>
+    <form method="dialog"><button class="btn primary">Start guessing</button></form>
+  </dialog>
+
+  <dialog id="result" class="sheet">
+    <h2 id="result-title"></h2>
+    <p id="result-word" class="result-word"></p>
+    <div class="stat-row">
+      <div><strong id="st-played">0</strong><span>Played</span></div>
+      <div><strong id="st-win">0</strong><span>Win %</span></div>
+      <div><strong id="st-streak">0</strong><span>Streak</span></div>
+      <div><strong id="st-max">0</strong><span>Best streak</span></div>
+    </div>
+    <h3>Guesses it took</h3>
+    <ol id="dist" class="dist"></ol>
+    <div class="actions">
+      <button class="btn" id="share-btn" hidden>Copy result</button>
+      <button class="btn primary" id="again-btn" hidden>New word</button>
+      <form method="dialog" id="close-form"><button class="btn">Close</button></form>
+    </div>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

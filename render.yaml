@@ -1,0 +1,13 @@
+# Render Blueprint: deploys Curdle as a free static site served from Render's CDN.
+# There is no build step (plain HTML/CSS/JS), but Render requires a buildCommand
+# for non-Docker services, so this one just prints a message.
+services:
+  - type: web
+    name: curdle
+    runtime: static
+    buildCommand: echo "No build step. Serving public/ as-is."
+    staticPublishPath: ./public
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff

@@ -1,0 +1,396 @@
+/* Curdle — palette is drawn from the scene itself: fridge-light blue,
+   milk, lemon, and the grey-yellow of milk gone wrong. */
+:root {
+  --sky: #dfe9f1;        /* page: cool fridge light */
+  --sky-deep: #c9d9e6;
+  --ink: #1f2d3d;        /* text, outlines */
+  --ink-soft: #5b6b7d;
+  --milk: #fbfdff;
+  --milk-shade: #e9f0f6;
+  --lemon: #f6c915;      /* hint: right letter, right spot */
+  --rind: #e9a800;
+  --carton: #6fa3d1;     /* hint: in the word, wrong spot (milk-carton blue) */
+  --curd: #9aa6b3;       /* hint: not in the word */
+  --soured: #ebe2b4;     /* curdled milk */
+
+  --tile: clamp(36px, min(13vw, calc((100dvh - 390px) / 7)), 60px);
+  --gap: 6px;
+  --radius-tile: 10px;
+  --font-round: 'Fredoka', 'Nunito', ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  background: var(--sky);
+  color: var(--ink);
+  font-family: var(--font-body);
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, .key:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* ---------- header ---------- */
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px 4px;
+  max-width: 940px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.wordmark {
+  margin: 0;
+  font-family: var(--font-round);
+  font-weight: 700;
+  font-size: 2rem;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.top-actions { display: flex; gap: 8px; }
+
+.icon-btn {
+  width: 40px; height: 40px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--milk);
+  font-family: var(--font-round);
+  font-weight: 600;
+  font-size: 1.15rem;
+  display: grid; place-items: center;
+}
+.icon-btn svg { width: 20px; height: 20px; fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linecap: round; }
+
+/* ---------- layout ---------- */
+.layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 940px;
+  margin: 0 auto;
+  padding: 0 8px env(safe-area-inset-bottom);
+}
+
+.scene {
+  /* Takes whatever height the board and keyboard leave, so phones never scroll. */
+  flex: 1 1 0;
+  min-height: 90px;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+}
+.scene svg { height: 100%; max-height: 300px; width: auto; overflow: visible; }
+
+.play {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 10px;
+  width: 100%;
+}
+
+@media (min-width: 820px) and (min-height: 620px) {
+  :root { --tile: clamp(44px, calc((100dvh - 330px) / 7), 62px); }
+  .layout {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 40px;
+  }
+  .scene { flex: 0 0 300px; height: min(520px, 76dvh); align-items: center; }
+  .scene svg { max-height: none; }
+  .play { width: auto; }
+}
+
+/* ---------- scene ---------- */
+.glass-back { fill: rgba(255, 255, 255, 0.35); }
+.glass-front { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
+.glass-shine { stroke: #fff; stroke-width: 4; stroke-linecap: round; opacity: 0.8; }
+
+.rind { fill: var(--rind); }
+.pith { fill: #fff4c4; }
+.flesh { fill: #f8d53d; }
+.segments path { stroke: #fff4c4; stroke-width: 1.7; stroke-linecap: round; }
+
+/* --step goes 0..6, set from JS. The lemon hangs lower each miss. */
+#lemon-pos {
+  transform: translate(100px, calc(26px + var(--step, 0) * 17px));
+  transition: transform 700ms cubic-bezier(.34, 1.5, .6, 1);
+}
+#lemon {
+  animation: bob var(--bob, 3.2s) ease-in-out infinite;
+}
+@keyframes bob {
+  0%, 100% { transform: translateY(-2px) rotate(-6deg); }
+  50% { transform: translateY(2px) rotate(6deg); }
+}
+
+.drip { fill: #f8d53d; }
+
+.milk-body { fill: var(--milk); transition: fill 1.6s ease 300ms; }
+#wave { animation: slosh var(--slosh, 4s) linear infinite; }
+@keyframes slosh { to { transform: translateX(-40px); } }
+
+#curds circle {
+  fill: #f7f0cf; stroke: #d9cb8a; stroke-width: 1.2;
+  opacity: 0; transform: scale(0.2);
+  transform-box: fill-box; transform-origin: center;
+  transition: opacity 600ms ease, transform 600ms cubic-bezier(.34, 1.5, .6, 1);
+}
+
+.eye { fill: var(--ink); transform-box: fill-box; transform-origin: center; transition: transform 300ms ease; }
+#eyes { transition: transform 500ms ease; transform: translateY(calc(var(--step, 0) * -1.4px)); }
+.mouth { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#cheeks ellipse { fill: #f4b9b2; opacity: 0.55; transition: opacity 400ms; }
+#face { transition: transform 600ms ease; }
+
+#splash circle { fill: var(--milk); stroke: var(--ink); stroke-width: 1; opacity: 0; }
+#sparkles path { fill: var(--lemon); stroke: var(--ink); stroke-width: 0.8; opacity: 0; transform-box: fill-box; transform-origin: center; }
+
+/* nervous: from the fourth miss the eyes widen and the cheeks drain */
+#scene[data-step="4"] .eye, #scene[data-step="5"] .eye { transform: scale(1.25); }
+#scene[data-step="4"] #cheeks ellipse, #scene[data-step="5"] #cheeks ellipse { opacity: 0; }
+#scene[data-step="5"] #face { animation: shiver 180ms linear infinite; }
+@keyframes shiver { 50% { transform: translateX(0.8px); } }
+
+/* lost: lemon plunges in, milk sours and lumps up */
+#scene.curdled #lemon-pos {
+  transform: translate(100px, 184px);
+  transition: transform 650ms cubic-bezier(.55, 0, .9, .4);
+}
+#scene.curdled #lemon { animation: none; transform: rotate(24deg); }
+#scene.curdled .milk-body { fill: var(--soured); }
+#scene.curdled #curds circle { opacity: 1; transform: scale(1); }
+#scene.curdled #curds circle:nth-child(2n) { transition-delay: 1.1s; }
+#scene.curdled #curds circle:nth-child(2n+1) { transition-delay: 1.5s; }
+#scene.curdled .eye { transform: scaleY(0.25); }
+#scene.curdled #cheeks ellipse { opacity: 0; }
+#scene.curdled #face { animation: none; transform: translateY(6px); }
+#scene.curdled #wave { animation-duration: 9s; }
+#scene.curdled.splashing #splash circle { animation: splash 700ms ease-out forwards; }
+#scene.curdled.splashing #splash circle:nth-child(1) { --dx: -14px; --dy: -34px; }
+#scene.curdled.splashing #splash circle:nth-child(2) { --dx: 12px; --dy: -40px; }
+#scene.curdled.splashing #splash circle:nth-child(3) { --dx: -26px; --dy: -18px; }
+#scene.curdled.splashing #splash circle:nth-child(4) { --dx: 26px; --dy: -22px; }
+@keyframes splash {
+  0% { opacity: 1; transform: translate(0, 0); }
+  60% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx), calc(var(--dy) * -0.2)); }
+}
+
+/* won: the lemon is flung away, the milk beams */
+#scene.won #lemon-pos {
+  transform: translate(330px, -260px);
+  opacity: 0;
+  transition: transform 1000ms cubic-bezier(.5, -0.4, .7, 1), opacity 250ms ease 750ms;
+}
+#scene.won #lemon { animation: spin 600ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#scene.won .eye { transform: scaleY(0.3); }
+#scene.won #cheeks ellipse { opacity: 0.8; }
+#scene.won #face { animation: none; }
+#scene.won #sparkles path { animation: twinkle 1.4s ease-in-out infinite; }
+#scene.won #sparkles path:nth-child(2) { animation-delay: 300ms; }
+#scene.won #sparkles path:nth-child(3) { animation-delay: 650ms; }
+@keyframes twinkle {
+  0%, 100% { opacity: 0; transform: scale(0.4) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1) rotate(45deg); }
+}
+
+/* ---------- board ---------- */
+.board {
+  display: grid;
+  grid-template-rows: repeat(6, var(--tile));
+  gap: var(--gap);
+}
+.row {
+  display: grid;
+  grid-template-columns: repeat(5, var(--tile));
+  gap: var(--gap);
+}
+.row.shake { animation: shake 420ms ease; }
+@keyframes shake {
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+.row.bounce .tile { animation: hop 500ms ease calc(var(--i) * 90ms); }
+@keyframes hop { 40% { transform: translateY(-14px); } }
+
+.tile {
+  display: grid;
+  place-items: center;
+  width: var(--tile);
+  height: var(--tile);
+  border-radius: var(--radius-tile);
+  border: 2px solid var(--sky-deep);
+  background: var(--milk);
+  font-family: var(--font-round);
+  font-weight: 600;
+  font-size: calc(var(--tile) * 0.52);
+  text-transform: uppercase;
+  user-select: none;
+}
+.tile.filled { border-color: var(--ink); animation: pop 120ms ease; }
+@keyframes pop { 50% { transform: scale(1.08); } }
+
+/* Reveal: tiles flip one after another; colour swaps at the halfway point. */
+.tile[data-state] {
+  transition: background-color 0s linear calc(var(--i, 0) * 280ms + 230ms),
+              border-color 0s linear calc(var(--i, 0) * 280ms + 230ms),
+              color 0s linear calc(var(--i, 0) * 280ms + 230ms);
+}
+.tile.flip { animation: flip 460ms ease calc(var(--i) * 280ms) both; }
+@keyframes flip {
+  0% { transform: rotateX(0); }
+  50% { transform: rotateX(90deg); }
+  100% { transform: rotateX(0); }
+}
+.tile[data-state="correct"] { background: var(--lemon); border-color: var(--rind); color: var(--ink); }
+.tile[data-state="present"] { background: var(--carton); border-color: #4f86b6; color: #fff; }
+.tile[data-state="absent"] { background: var(--curd); border-color: var(--curd); color: #fff; }
+
+/* ---------- keyboard ---------- */
+.keyboard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 500px;
+  user-select: none;
+}
+.kb-row { display: flex; gap: 5px; justify-content: center; }
+.key {
+  flex: 1;
+  max-width: 44px;
+  height: clamp(42px, 6.6dvh, 56px);
+  border: none;
+  border-radius: 8px;
+  background: var(--milk);
+  box-shadow: 0 2px 0 var(--sky-deep);
+  font-family: var(--font-round);
+  font-weight: 600;
+  font-size: 1.1rem;
+  text-transform: uppercase;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  transition: background-color 200ms;
+}
+.key:active { transform: translateY(2px); box-shadow: none; }
+.key.wide { max-width: 68px; flex: 1.5; font-size: 0.8rem; text-transform: none; }
+.key svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.key[data-state="correct"] { background: var(--lemon); }
+.key[data-state="present"] { background: var(--carton); color: #fff; }
+.key[data-state="absent"] { background: var(--curd); color: #fff; box-shadow: none; }
+
+/* ---------- toasts ---------- */
+.toasts {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 10;
+}
+.toast {
+  background: var(--ink);
+  color: var(--milk);
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 0.95rem;
+  animation: toast-in 180ms ease;
+}
+.toast.out { opacity: 0; transition: opacity 300ms; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }
+
+/* ---------- dialogs ---------- */
+.sheet {
+  border: none;
+  border-radius: 22px;
+  padding: 24px 24px 20px;
+  width: min(400px, calc(100vw - 24px));
+  background: var(--milk);
+  color: var(--ink);
+  box-shadow: 0 0 0 3px var(--ink), 0 14px 0 -4px var(--sky-deep);
+}
+.sheet::backdrop { background: rgba(31, 45, 61, 0.45); }
+.sheet h2 { font-family: var(--font-round); font-size: 1.6rem; margin: 0 0 8px; line-height: 1.15; }
+.sheet h3 { font-family: var(--font-round); font-weight: 500; font-size: 1rem; margin: 18px 0 8px; }
+.sheet p { line-height: 1.5; margin: 0 0 12px; }
+.muted { color: var(--ink-soft); font-size: 0.92rem; }
+
+.legend { display: grid; gap: 8px; margin: 14px 0 16px; }
+.legend div { display: flex; align-items: center; gap: 12px; }
+.tile.mini { --tile: 34px; display: inline-grid; flex: none; }
+
+.result-word { font-size: 1.05rem; }
+.result-word strong {
+  font-family: var(--font-round);
+  font-size: 1.3rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.stat-row { display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; gap: 4px; }
+.stat-row strong { display: block; font-family: var(--font-round); font-size: 1.8rem; font-weight: 600; }
+.stat-row span { font-size: 0.78rem; color: var(--ink-soft); }
+
+.dist { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.dist li { display: grid; grid-template-columns: 14px 1fr; gap: 8px; align-items: center; font-size: 0.9rem; }
+.dist .bar {
+  background: var(--sky-deep);
+  border-radius: 6px;
+  min-width: 26px;
+  padding: 2px 8px;
+  text-align: right;
+  font-weight: 600;
+}
+.dist .bar.this { background: var(--lemon); }
+
+.actions { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+.actions form { margin: 0; }
+.btn {
+  border: 2px solid var(--ink);
+  background: var(--milk);
+  border-radius: 999px;
+  padding: 10px 18px;
+  font-family: var(--font-round);
+  font-weight: 600;
+  font-size: 1rem;
+}
+.btn.primary { background: var(--lemon); }
+.sheet > form .btn { width: 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
