@@ -294,11 +294,16 @@ function stopDrips() {
 // ---------- stats + dialogs ----------
 
 function loadStats() {
+  // Stored data is untrusted (hand-edited, or an older format): keep only
+  // non-negative whole numbers, falling back to zero.
+  const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+  const s = emptyStats();
   try {
-    return { ...emptyStats(), ...JSON.parse(localStorage.getItem(STATS_KEY)) };
-  } catch {
-    return emptyStats();
-  }
+    const raw = JSON.parse(localStorage.getItem(STATS_KEY)) || {};
+    for (const k of ['played', 'wins', 'streak', 'maxStreak']) s[k] = count(raw[k]);
+    if (Array.isArray(raw.dist)) s.dist = s.dist.map((_, i) => count(raw.dist[i]));
+  } catch { /* unreadable: start fresh */ }
+  return s;
 }
 
 function saveStats(stats) {
@@ -309,6 +314,7 @@ function showResult() {
   const stats = loadStats();
   const over = state.over;
   $('result-title').textContent = !over ? 'Your stats' : state.won ? 'Still fresh' : 'Curdled';
+  // Safe as HTML: state.answer is always five lowercase letters (see newGame).
   $('result-word').innerHTML = !over ? '' : state.won
     ? `You got <strong>${state.answer}</strong> in ${state.guesses.length} ${state.guesses.length === 1 ? 'guess' : 'guesses'}.`
     : `The word was <strong>${state.answer}</strong>.`;
@@ -320,10 +326,20 @@ function showResult() {
   $('st-max').textContent = stats.maxStreak;
 
   const most = Math.max(1, ...stats.dist);
-  $('dist').innerHTML = stats.dist.map((n, i) => {
-    const thisGame = over && state.won && state.guesses.length === i + 1;
-    return `<li><span>${i + 1}</span><span class="bar${thisGame ? ' this' : ''}" style="width:${Math.max(8, (n / most) * 100)}%">${n}</span></li>`;
-  }).join('');
+  // Built with DOM calls, not an HTML string: the counts come from localStorage,
+  // and the Content-Security-Policy in render.yaml blocks inline style attributes.
+  $('dist').replaceChildren(...stats.dist.map((n, i) => {
+    const li = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = i + 1;
+    const bar = document.createElement('span');
+    bar.className = 'bar';
+    if (over && state.won && state.guesses.length === i + 1) bar.classList.add('this');
+    bar.style.width = `${Math.max(8, (n / most) * 100)}%`;
+    bar.textContent = n;
+    li.append(label, bar);
+    return li;
+  }));
 
   $('share-btn').hidden = !over;
   $('again-btn').hidden = !over;

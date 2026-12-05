@@ -8,6 +8,19 @@ services:
     buildCommand: echo "No build step. Serving public/ as-is."
     staticPublishPath: ./public
     headers:
+      # Only our own scripts run; the one outside origin is Google Fonts.
+      # No 'unsafe-inline': the app sets styles through the CSSOM, never via
+      # style attributes in HTML strings. If you add an inline script or style
+      # attribute, it will be blocked: move it into a file instead.
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=()"
