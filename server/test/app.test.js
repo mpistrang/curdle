@@ -311,3 +311,82 @@ test('a socket that drops while join is loading the room does not become a ghost
   assert.equal(res.seat, 0);
   assert.deepEqual(res.view.seats.map((s) => s && s.name), ['Bo', null, null, null]);
 });
+
+// --- collab play modes: four seats, auto-pass, choose-who, free for all ---
+
+// Resolves with the first state (from now on) that satisfies `pred`.
+const stateWhere = (sock, pred) =>
+  new Promise((resolve) => {
+    const on = (s) => {
+      if (pred(s)) {
+        sock.off('state', on);
+        resolve(s);
+      }
+    };
+    sock.on('state', on);
+  });
+
+// n clients seated in one fresh room (seat i has playerId `p${i}`).
+async function seated(n) {
+  const first = await client();
+  const { code } = await emit(first, 'create', { playerId: 'p0', name: 'P0' });
+  const socks = [first];
+  for (let i = 1; i < n; i++) {
+    const s = await client();
+    assert.ok((await emit(s, 'join', { code, playerId: `p${i}`, name: `P${i}` })).ok);
+    socks.push(s);
+  }
+  return { socks, code };
+}
+
+test('four clients fill a room; a fifth gets full', async () => {
+  const { code } = await seated(4);
+  assert.deepEqual(await emit(await client(), 'join', { code, playerId: 'p9', name: 'Zed' }), { error: 'full' });
+});
+
+test('turns mode with two players: a guess auto-passes the turn', async () => {
+  const { socks: [a, b] } = await seated(2);
+  const next = stateWhere(b, (s) => s.guesses.length === 1);
+  assert.deepEqual(await emit(a, 'guess', { word: 'crane' }), { ok: true });
+  assert.equal((await next).turn, 1);
+});
+
+test('turns mode with three players: a guess keeps the turn, pass {to} moves it', async () => {
+  const { socks: [a, b, c] } = await seated(3);
+  const guessed = stateWhere(b, (s) => s.guesses.length === 1);
+  assert.deepEqual(await emit(a, 'guess', { word: 'crane' }), { ok: true });
+  assert.equal((await guessed).turn, 0);
+  assert.deepEqual(await emit(a, 'pass'), { error: 'choose-who' });
+  const passed = stateWhere(c, (s) => s.turn === 2);
+  assert.deepEqual(await emit(a, 'pass', { to: 2 }), { ok: true });
+  assert.equal((await passed).turn, 2);
+  assert.deepEqual(await emit(c, 'pass', { to: 'x' }), { error: 'bad-target' });
+});
+
+test('mode: seat 1 switches to free and everyone sees mode and modeBy', async () => {
+  const { socks: [a, b] } = await seated(2);
+  const seen = stateWhere(a, (s) => s.mode === 'free');
+  assert.deepEqual(await emit(b, 'mode', { mode: 'free' }), { ok: true });
+  assert.equal((await seen).modeBy, 1);
+  assert.deepEqual(await emit(a, 'mode', { mode: 'bogus' }), { error: 'bad-mode' });
+});
+
+test('free mode: keys from both build one row, guess submits it, type is refused', async () => {
+  const { socks: [a, b] } = await seated(2);
+  assert.ok((await emit(a, 'mode', { mode: 'free' })).ok);
+  assert.deepEqual(await emit(a, 'type', { current: 'cr' }), { error: 'free-mode' });
+  const both = stateWhere(a, (s) => s.current === 'cr');
+  assert.deepEqual(await emit(a, 'key', { k: 'c' }), { ok: true });
+  assert.deepEqual(await emit(b, 'key', { k: 'r' }), { ok: true });
+  assert.equal((await both).current, 'cr');
+  for (const k of 'ane') await emit(b, 'key', { k });
+  const guessed = stateWhere(a, (s) => s.guesses.length === 1);
+  assert.deepEqual(await emit(b, 'guess', {}), { ok: true });
+  assert.equal((await guessed).current, '');
+});
+
+test('key with a malformed payload answers an error and never crashes', async () => {
+  const { socks: [a] } = await seated(2);
+  assert.ok((await emit(a, 'key', { k: 5 })).error);
+  assert.ok((await emit(a, 'key')).error);
+});
