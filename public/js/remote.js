@@ -1,0 +1,47 @@
+// Collab mode: decides how a server view changes the board. Pure (no DOM) so
+// the tricky cases are pinned by node tests; app.js does the drawing.
+
+/**
+ * @param local  What the board shows now: { guesses: string[], over: boolean,
+ *               turn: number|null } where `turn` is the last view's turn
+ *               (null before the first view).
+ * @param view   The server's public view.
+ * @param mySeat This player's seat, or null when not seated.
+ * @returns {{
+ *   reset: boolean,                     // new word: clear the board first
+ *   reveal: { row, guess, score }[],    // rows to flip, in order
+ *   current: string | null,             // letters to show; null = keep local
+ *   finish: null | { won: boolean },    // the game just ended
+ * }}
+ */
+export function planRemoteUpdate(local, view, mySeat) {
+  // A new word replaces the guess list. Normally it's shorter, but while we
+  // were away the next game may already have caught up, so also compare
+  // contents, and treat "was over, now isn't" as new.
+  const reset =
+    view.guesses.length < local.guesses.length ||
+    local.guesses.some((g, i) => view.guesses[i] !== g) ||
+    (local.over && !view.over);
+
+  const shown = reset ? 0 : local.guesses.length;
+  const reveal = view.guesses.slice(shown).map((guess, i) => ({
+    row: shown + i,
+    guess,
+    score: view.scores[shown + i],
+  }));
+
+  // The turn holder's own letters win: views echoing their keystrokes arrive
+  // late, and taking them would drop letters typed since (Review Focus 1).
+  // Take the server's letters when anything else moved, though: a new row
+  // (their guess went in), a new word, or the turn only just became theirs.
+  const myTurn = mySeat !== null && view.turn === mySeat;
+  const keepLocal = myTurn && local.turn === mySeat && !reset && reveal.length === 0;
+
+  const wasOver = local.over && !reset;
+  return {
+    reset,
+    reveal,
+    current: keepLocal ? null : view.current,
+    finish: view.over && !wasOver ? { won: view.won } : null,
+  };
+}

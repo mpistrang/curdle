@@ -134,14 +134,17 @@
   <dialog id="result" class="sheet">
     <h2 id="result-title"></h2>
     <p id="result-word" class="result-word"></p>
-    <div class="stat-row">
-      <div><strong id="st-played">0</strong><span>Played</span></div>
-      <div><strong id="st-win">0</strong><span>Win %</span></div>
-      <div><strong id="st-streak">0</strong><span>Streak</span></div>
-      <div><strong id="st-max">0</strong><span>Best streak</span></div>
+    <!-- Solo stats; hidden on a collab game's result (it isn't counted). -->
+    <div id="stats-block">
+      <div class="stat-row">
+        <div><strong id="st-played">0</strong><span>Played</span></div>
+        <div><strong id="st-win">0</strong><span>Win %</span></div>
+        <div><strong id="st-streak">0</strong><span>Streak</span></div>
+        <div><strong id="st-max">0</strong><span>Best streak</span></div>
+      </div>
+      <h3>Guesses it took</h3>
+      <ol id="dist" class="dist"></ol>
     </div>
-    <h3>Guesses it took</h3>
-    <ol id="dist" class="dist"></ol>
     <div class="actions">
       <button class="btn" id="share-btn" hidden>Copy result</button>
       <button class="btn primary" id="again-btn" hidden>New word</button>

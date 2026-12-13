@@ -3,6 +3,7 @@ import {
   WORD_LENGTH, MAX_GUESSES, scoreGuess, keyStates, pickAnswer,
   emptyStats, recordResult, shareText,
 } from './game.js';
+import { planRemoteUpdate } from './remote.js';
 
 // ---------- timing (ms), kept in step with styles.css ----------
 const FLIP_STAGGER = 280;
@@ -34,6 +35,7 @@ const scene = $('scene');
 let state;
 let busy = false;       // true while a row is revealing
 let dripTimer = null;
+let resultTimer = null; // a result dialog still waiting for the scene to play out
 
 // ---------- setup ----------
 
@@ -48,7 +50,13 @@ function newGame() {
     over: false,
     won: false,
   };
+  resetBoard();
+}
+
+// Clears everything drawn for the previous game. Shared by solo and collab.
+function resetBoard() {
   busy = false;
+  clearTimeout(resultTimer); // an old game's result must not pop up over this one
   buildBoard();
   paintKeyboard();
   resetScene();
@@ -111,19 +119,29 @@ function buildKeyboard() {
 
 function handleKey(key) {
   if (busy) return;
+  if (remote) return remoteKey(key);
   if (state.over) {
     if (key === 'Enter') startOver();
     return;
   }
   if (key === 'Enter') return submit();
+  editCurrent(key);
+}
+
+// Letter or Backspace on the row being typed. Returns true if it changed.
+function editCurrent(key) {
   if (key === 'Backspace') {
+    if (!state.current) return false;
     state.current = state.current.slice(0, -1);
-    return paintCurrentRow();
+    paintCurrentRow();
+    return true;
   }
   if (/^[a-z]$/.test(key) && state.current.length < WORD_LENGTH) {
     state.current += key;
     paintCurrentRow(true);
+    return true;
   }
+  return false;
 }
 
 document.addEventListener('keydown', (e) => {
@@ -155,35 +173,50 @@ function paintCurrentRow(popLast = false) {
   }
 }
 
-function submit({ instant = false } = {}) {
+async function submit({ instant = false } = {}) {
   const guess = state.current;
   if (guess.length < WORD_LENGTH) return reject('Not enough letters');
   if (!VALID.has(guess)) return reject('Not in the word list');
 
   const score = scoreGuess(guess, state.answer);
-  const row = currentRowEl();
+  const rowIndex = state.guesses.length;
   state.guesses.push(guess);
   state.scores.push(score);
   state.current = '';
 
-  [...row.children].forEach((tile, i) => {
+  const won = guess === state.answer;
+  const lost = !won && state.guesses.length === MAX_GUESSES;
+  const game = state;
+  busy = true;
+  await revealRow(rowIndex, guess, score, { instant });
+  if (state !== game) return; // a new game (or collab) started while this row flipped
+
+  busy = false;
+  paintKeyboard();
+  const row = boardEl.children[rowIndex];
+  if (won) return finish(true, row, instant);
+  if (lost) return finish(false, row, instant);
+  stepAfterGuess(guess, score);
+}
+
+// Flips one row to show its score. It also writes the letters, because a
+// remote watcher may never have seen them typed. Resolves once the flip has
+// played (on the next tick when instant or with reduced motion).
+function revealRow(rowIndex, guess, score, { instant = false } = {}) {
+  [...boardEl.children[rowIndex].children].forEach((tile, i) => {
+    tile.textContent = guess[i];
+    tile.classList.add('filled');
     tile.dataset.state = score[i];
     tile.setAttribute('aria-label', `${guess[i]}, ${describe(score[i])}`);
     if (!instant && !reducedMotion) tile.classList.add('flip');
   });
+  return new Promise((resolve) => setTimeout(resolve, instant || reducedMotion ? 0 : REVEAL_TIME));
+}
 
-  const won = guess === state.answer;
-  const lost = !won && state.guesses.length === MAX_GUESSES;
-  busy = true;
-
-  setTimeout(() => {
-    busy = false;
-    paintKeyboard();
-    if (won) return finish(true, row, instant);
-    if (lost) return finish(false, row, instant);
-    setStep(state.guesses.length);
-    announce(`${guess}: ${score.map(describe).join(', ')}. The lemon drops lower. ${MAX_GUESSES - state.guesses.length} guesses left.`);
-  }, instant || reducedMotion ? 0 : REVEAL_TIME);
+// A miss: lower the lemon and say what happened.
+function stepAfterGuess(guess, score) {
+  setStep(state.guesses.length);
+  announce(`${guess}: ${score.map(describe).join(', ')}. The lemon drops lower. ${MAX_GUESSES - state.guesses.length} guesses left.`);
 }
 
 function describe(s) {
@@ -209,11 +242,11 @@ function paintKeyboard() {
 
 // ---------- ending ----------
 
-function finish(won, row, instant) {
+// `record: false` is for collab games, which don't count toward solo stats.
+function finish(won, row, instant, { record = true } = {}) {
   state.over = true;
   state.won = won;
-  const stats = recordResult(loadStats(), won, state.guesses.length);
-  saveStats(stats);
+  if (record) saveStats(recordResult(loadStats(), won, state.guesses.length));
 
   if (won) {
     if (!reducedMotion && !instant) row.classList.add('bounce');
@@ -223,12 +256,143 @@ function finish(won, row, instant) {
     sceneCurdled();
     announce(`Out of guesses. The word was ${state.answer}. The milk has curdled.`);
   }
-  setTimeout(() => showResult(), RESULT_DELAY[won ? 'won' : 'lost']);
+  resultTimer = setTimeout(() => showResult(), RESULT_DELAY[won ? 'won' : 'lost']);
 }
 
 function startOver() {
   $('result').close();
   newGame();
+}
+
+// ---------- collab (remote) ----------
+// In a collab game the server owns the word and the guesses. This page only
+// draws the views it sends and, on our turn, forwards keystrokes. The screens
+// around it (room code, banner, buttons) live in collab-ui.js.
+
+const GUESS_ERRORS = { 'too-short': 'Not enough letters', 'not-a-word': 'Not in the word list' };
+const WAIT_TOAST_GAP = 2000;
+
+// null in solo. In collab: { sender, mySeat, turn, pending, guessing, waitToastAt, synced }.
+let remote = null;
+
+/**
+ * Switch input and drawing over to a server-owned game.
+ * @param sender  { type(current), guess(word) -> Promise<ack>, newWord() }:
+ *                the collab connection, or anything shaped like it.
+ * @param mySeat  () => this player's seat (it can change on a rejoin).
+ */
+export function enterRemote(sender, mySeat) {
+  remote = {
+    sender,
+    mySeat,
+    turn: null,       // turn from the last applied view
+    pending: null,    // latest view that arrived mid-reveal
+    guessing: false,  // a guess is on its way to the server
+    waitToastAt: 0,
+    synced: false,    // false until the first view is drawn
+  };
+  $('result').close();
+  clearRemoteBoard();
+}
+
+/** Back to solo, with a fresh word. */
+export function exitRemote() {
+  remote = null;
+  $('result').close();
+  newGame();
+}
+
+function clearRemoteBoard() {
+  // The answer stays unknown until the server reveals it at the end.
+  state = { answer: null, guesses: [], scores: [], current: '', over: false, won: false };
+  resetBoard();
+}
+
+/** Draw a server view. Safe to call with every `state` event. */
+export function applyRemoteState(view) {
+  if (!remote) return;
+  // Mid-flip: keep only the newest view and draw it once the flip ends (Review Focus 2).
+  if (busy) {
+    remote.pending = view;
+    return;
+  }
+  const plan = planRemoteUpdate(
+    { guesses: state.guesses, over: state.over, turn: remote.turn },
+    view,
+    remote.mySeat(),
+  );
+  remote.turn = view.turn;
+  // showResult puts the answer in innerHTML, so only ever accept five letters.
+  if (/^[a-z]{5}$/.test(view.answer ?? '')) state.answer = view.answer;
+  if (plan.reset) {
+    $('result').close();
+    clearRemoteBoard();
+  }
+  // Catching up on join or rejoin: show the board as it is, no slow replay.
+  const instant = !remote.synced;
+  remote.synced = true;
+  if (plan.reveal.length) revealRemote(plan, view, instant);
+  else settleRemote(plan, view, instant);
+}
+
+async function revealRemote(plan, view, instant) {
+  const r = remote;
+  const game = state;
+  busy = true;
+  state.current = ''; // the row being typed is about to become a guess
+  for (const [i, { row, guess, score }] of plan.reveal.entries()) {
+    state.guesses.push(guess);
+    state.scores.push(score);
+    await revealRow(row, guess, score, { instant });
+    if (remote !== r || state !== game) return; // left, or a new word, mid-flip
+    paintKeyboard();
+    const last = i === plan.reveal.length - 1;
+    if (!(last && plan.finish)) stepAfterGuess(guess, score);
+  }
+  busy = false;
+  settleRemote(plan, view, instant);
+}
+
+function settleRemote(plan, view, instant) {
+  if (plan.current !== null && !state.over) showRemoteCurrent(plan.current);
+  if (plan.finish) {
+    const row = boardEl.children[state.guesses.length - 1];
+    finish(plan.finish.won, row, instant, { record: false });
+  }
+  if (remote.pending) {
+    const next = remote.pending;
+    remote.pending = null;
+    applyRemoteState(next);
+  }
+}
+
+function showRemoteCurrent(current) {
+  const grew = current.length > state.current.length;
+  state.current = current;
+  if (currentRowEl()) paintCurrentRow(grew);
+}
+
+function remoteKey(key) {
+  if (state.over || remote.guessing) return;
+  if (remote.turn !== remote.mySeat()) {
+    const now = Date.now();
+    if (now - remote.waitToastAt >= WAIT_TOAST_GAP) {
+      remote.waitToastAt = now;
+      toast('Wait for your turn');
+    }
+    return;
+  }
+  if (key === 'Enter') return remoteGuess();
+  if (editCurrent(key)) remote.sender.type(state.current);
+}
+
+async function remoteGuess() {
+  const r = remote;
+  r.guessing = true; // letters typed before the server answers would be lost
+  const ack = await r.sender.guess(state.current);
+  r.guessing = false;
+  if (remote !== r || !ack?.error) return; // success: the state broadcast draws it
+  if (!state.over) reject(GUESS_ERRORS[ack.error] ?? 'That guess didn’t go through. Try again.');
 }
 
 // ---------- scene ----------
@@ -314,11 +478,14 @@ function showResult() {
   const stats = loadStats();
   const over = state.over;
   $('result-title').textContent = !over ? 'Your stats' : state.won ? 'Still fresh' : 'Curdled';
-  // Safe as HTML: state.answer is always five lowercase letters (see newGame).
+  // Safe as HTML: state.answer is always five lowercase letters (see newGame
+  // and applyRemoteState).
   $('result-word').innerHTML = !over ? '' : state.won
     ? `You got <strong>${state.answer}</strong> in ${state.guesses.length} ${state.guesses.length === 1 ? 'guess' : 'guesses'}.`
     : `The word was <strong>${state.answer}</strong>.`;
   $('result-word').hidden = !over;
+  // A collab game doesn't count toward solo stats, so its result leaves them out.
+  $('stats-block').hidden = !!remote && over;
 
   $('st-played').textContent = stats.played;
   $('st-win').textContent = stats.played ? Math.round((stats.wins / stats.played) * 100) : 0;
@@ -357,7 +524,12 @@ $('share-btn').addEventListener('click', async () => {
     toast('Copy failed. Your browser blocked the clipboard.');
   }
 });
-$('again-btn').addEventListener('click', startOver);
+$('again-btn').addEventListener('click', () => {
+  if (!remote) return startOver();
+  // The server picks the word; its next view clears the board for both players.
+  $('result').close();
+  remote.sender.newWord();
+});
 $('help-btn').addEventListener('click', () => $('help').showModal());
 $('stats-btn').addEventListener('click', showResult);
 
