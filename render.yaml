@@ -41,8 +41,9 @@ services:
         value: "22"
       - key: ALLOWED_ORIGINS
         value: https://curdle.onrender.com
-      # Rooms expire this many seconds after the last move (7 days).
+      # Rooms expire this many seconds after the last move (7 days). Only
+      # matters once REDIS_URL is set; without it rooms live in memory.
       - key: ROOM_TTL_SECONDS
         value: "604800"
-      - key: REDIS_URL
-        sync: false   # set in the dashboard: see README
+      # No REDIS_URL: launched without Redis on purpose (see README,
+      # "Keeping rooms longer"). Add it in the dashboard to keep rooms.

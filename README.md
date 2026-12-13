@@ -37,7 +37,7 @@ npm run test:server   # the collab server (needs: npm install --prefix server)
 | `public/js/config.js` | Which collab server URL to use (local, LAN or hosted) |
 | `public/js/words.js` | Generated word lists. Do not edit by hand |
 | `public/js/vendor/` | Vendored Socket.IO client: `npm run vendor` |
-| `server/` | Collab server (Node, Express, Socket.IO, Redis store) and its tests |
+| `server/` | Collab server (Node, Express, Socket.IO, optional Redis store) and its tests |
 | `scripts/answers.txt` | Hand-picked answer words (common words only) |
 | `scripts/build-words.mjs` | Rebuilds `words.js`: `npm run words` |
 | `public/sw.js` | Service worker: caches the game so the installed app works offline |
@@ -69,8 +69,9 @@ Two people can play the same word from different devices. Solo play is
 unchanged and stays fully offline; "Play together" needs the collab server.
 
 Two Render services: the static site (`curdle`) and a small Node web service
-(`curdle-collab`, in `server/`) that owns each room's game over Socket.IO and
-keeps room state in Redis (Render Key Value).
+(`curdle-collab`, in `server/`) that owns each room's game over Socket.IO.
+Rooms live in the server's memory; Redis is optional (see "Keeping rooms
+longer").
 
 ### Run it locally
 
@@ -95,23 +96,14 @@ python3 -m http.server 5199 --directory public
 | --- | --- | --- |
 | `PORT` | `3001` | Port to listen on (Render sets this) |
 | `ALLOWED_ORIGINS` | the three local origins above | Comma-separated origins allowed to connect. Production: `https://curdle.onrender.com` |
-| `REDIS_URL` | unset (in-memory) | Redis/Key Value connection URL. Set in the Render dashboard, never in git |
-| `ROOM_TTL_SECONDS` | `604800` (7 days) | A room expires this long after its last move |
+| `REDIS_URL` | unset (in-memory) | Optional Redis connection URL (`redis://` or `rediss://`). Set in the Render dashboard, never in git |
+| `ROOM_TTL_SECONDS` | `604800` (7 days) | With Redis, a room expires this long after its last move |
 
 ### Deploying on Render
 
 1. Create the Blueprint from `render.yaml`; it makes both services.
-2. Give `curdle-collab` a `REDIS_URL` in the dashboard (Environment). Either:
-   - **Reuse an existing free Key Value.** Render allows one free instance per
-     workspace, and the castle-builder project probably already has it.
-     Curdle keeps its data apart under the `curdle:` key prefix.
-   - **Create a new Key Value** (free plan) if the workspace has none.
-
-   Try the instance's *internal* URL first. Whether a free web service can
-   reach it is unconfirmed; if the server can't connect, use the *external*
-   URL and allow-list the service's IP per Render's guidance. Internal URLs
-   only work within the same region: if reusing an existing Key Value, deploy
-   `curdle-collab` in that Key Value's region or use the external URL.
+2. No Redis is needed: the server keeps rooms in memory. See "Keeping rooms
+   longer" to add it.
 3. If the service name or URL differs from `curdle-collab.onrender.com`, update
    `HOSTED_URL` in `public/js/config.js` and `connect-src` in `render.yaml`.
 4. Check that `ALLOWED_ORIGINS` (set in `render.yaml` to
@@ -129,8 +121,21 @@ python3 -m http.server 5199 --directory public
   5 minutes hidden or 30 minutes with nothing happening, and shows "Paused —
   tap to carry on". Any key or tap rejoins the same room.
 - Free web services get 750 instance hours a month, shared across the workspace.
-- Free Key Value keeps data in memory and loses it on restart, so a room
-  (and its game) may vanish. That is acceptable: players just start a new room.
+- Without Redis, a room is lost whenever the server stops: about 15 minutes
+  after everyone leaves (or their tabs pause), on every deploy, and when
+  Render restarts the service. Players see "That game has ended" and start a
+  new one. That is an accepted tradeoff (launched this way on purpose).
+
+### Keeping rooms longer
+
+To let players come back to a room hours or days later, give `curdle-collab`
+a `REDIS_URL` in the Render dashboard; no code change is needed. Rooms are
+stored under `curdle:room:<CODE>` and expire after `ROOM_TTL_SECONDS`.
+
+Curdle deliberately doesn't share another project's Redis. A separate option
+is an Upstash Redis free database (its `rediss://` URL works as is; pick a
+region near the service). Note that Render allows only one free Key Value per
+workspace, and free Key Value loses its data on restart.
 
 ## Install as an app
 
@@ -149,4 +154,4 @@ file the game needs offline, list it in `PRECACHE` in `public/sw.js` and bump
 1. Push this folder to a GitHub repo.
 2. In Render: **New → Blueprint**, pick the repo. `render.yaml` sets up a
    static site publishing `public/` and the `curdle-collab` server. See
-   "Play together" for the `REDIS_URL` step.
+   "Play together" for its settings.
