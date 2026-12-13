@@ -98,6 +98,10 @@ test('valid guess broadcasts one guess and keeps the answer hidden', async () =>
 
 test('third client gets full; unknown room and bad code are rejected', async () => {
   const { code } = await twoPlayers();
+  // Rooms hold four players now, so fill the other two seats before the fifth.
+  for (const [id, name] of [['p3', 'Di'], ['p4', 'Ed']]) {
+    assert.ok((await emit(await client(), 'join', { code, playerId: id, name })).view);
+  }
   const c = await client();
   assert.deepEqual(await emit(c, 'join', { code, playerId: 'pc', name: 'Cy' }), { error: 'full' });
   // ZZZZ: a valid code that pickCode never generates (a CODE_WORDS entry would
@@ -274,8 +278,13 @@ test('stale socket disconnecting leaves the new seat holder connected', async ()
   const { s2, code } = await staleSeatSetup();
   s2.close();
   await new Promise((r) => setTimeout(r, 50));
+  // Four seats now: fill the two empty ones, then a fifth is refused only if
+  // the new seat holder (Cy, seat 0) is still connected.
+  for (const [id, name] of [['p3', 'Di'], ['p4', 'Ed']]) {
+    assert.ok((await emit(await client(), 'join', { code, playerId: id, name })).view);
+  }
   const d = await client();
-  assert.deepEqual(await emit(d, 'join', { code, playerId: 'pd', name: 'Di' }), { error: 'full' });
+  assert.deepEqual(await emit(d, 'join', { code, playerId: 'pd', name: 'Fay' }), { error: 'full' });
 });
 
 test('a socket that drops while join is loading the room does not become a ghost seat', async () => {
@@ -300,5 +309,5 @@ test('a socket that drops while join is loading the room does not become a ghost
   const b = await client();
   const res = await emit(b, 'join', { code: 'MILK', playerId: 'pb', name: 'Bo' });
   assert.equal(res.seat, 0);
-  assert.deepEqual(res.view.seats.map((s) => s && s.name), ['Bo', null]);
+  assert.deepEqual(res.view.seats.map((s) => s && s.name), ['Bo', null, null, null]);
 });

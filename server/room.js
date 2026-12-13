@@ -5,6 +5,7 @@
 
 import { scoreGuess, MAX_GUESSES, WORD_LENGTH } from '../public/js/game.js';
 
+export const MAX_SEATS = 4;
 const NAME_MAX = 16; // user-perceived characters (graphemes), not UTF-16 units
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -17,7 +18,7 @@ export function createRoom(code, answer, now) {
     current: '',
     over: false,
     won: false,
-    seats: [null, null],
+    seats: Array(MAX_SEATS).fill(null),
     turn: null,
     // 'turns' (one typist at a time) or 'free' (everyone types into one row).
     mode: 'turns',
@@ -71,11 +72,23 @@ export function setConnected(room, seat, connected) {
   if (room.seats[seat]) room.seats[seat].connected = connected;
 }
 
+/** Seats that are occupied and connected: who can actually be played with now. */
+export function hereSeats(room) {
+  const here = [];
+  room.seats.forEach((s, i) => {
+    if (s && s.connected) here.push(i);
+  });
+  return here;
+}
+
 export function leave(room, seat) {
   room.seats[seat] = null;
   if (room.turn !== seat) return;
-  const other = 1 - seat;
-  room.turn = room.seats[other] ? other : null;
+  // Next player here, in seat order after the leaver (wrapping); failing that,
+  // anyone still seated; failing that, nobody.
+  const order = room.seats.map((_, i) => (seat + 1 + i) % room.seats.length);
+  const next = order.find((i) => room.seats[i]?.connected) ?? order.find((i) => room.seats[i]);
+  room.turn = next ?? null;
   room.current = '';
 }
 
@@ -151,31 +164,38 @@ export function guess(room, seat, word, valid) {
   } else if (room.guesses.length >= MAX_GUESSES) {
     room.over = true;
   }
-  // Auto-pass: hand the turn over unless the game just ended or the other
-  // player is absent (passing to them would stall the game).
+  // Auto-pass only when it's unambiguous: the guesser plus exactly one other
+  // player here. With 3-4 here the holder chooses (see pass); with nobody else
+  // here the turn stays, since passing to an away player would stall the game.
   if (!free && !room.over) {
-    const other = 1 - seat;
-    if (room.seats[other]?.connected) room.turn = other;
+    const here = hereSeats(room);
+    if (here.length === 2 && here.includes(seat)) room.turn = here.find((i) => i !== seat);
   }
   return null;
 }
 
-export function pass(room, seat) {
+/** `to` is optional when exactly one other player is here. */
+export function pass(room, seat, to) {
   if (isFree(room)) return 'free-mode';
   const err = turnError(room, seat);
   if (err) return err;
-  const other = 1 - seat;
-  if (!room.seats[other]) return 'no-one-to-pass-to';
-  room.turn = other;
+  const targets = hereSeats(room).filter((i) => i !== seat);
+  if (targets.length === 0) return 'no-one-to-pass-to';
+  if (to === undefined || to === null) {
+    if (targets.length > 1) return 'choose-who';
+    to = targets[0];
+  }
+  if (!targets.includes(to)) return 'bad-target';
+  room.turn = to;
   room.current = '';
   return null;
 }
 
-/** Lets the remaining player carry on when the turn holder has gone quiet. */
+/** Take the turn at any time, even from a holder who is here. */
 export function takeTurn(room, seat) {
   if (isFree(room)) return 'free-mode';
-  const holder = room.turn === null ? null : room.seats[room.turn];
-  if (holder && holder.connected) return 'holder-is-here';
+  if (room.over) return 'game-over';
+  if (room.turn === seat) return null;
   room.turn = seat;
   room.current = '';
   return null;

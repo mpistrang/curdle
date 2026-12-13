@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createRoom, cleanName, join, setConnected, leave, rename,
-  type, guess, pass, takeTurn, newWord, publicView, setMode, key,
+  type, guess, pass, takeTurn, newWord, publicView, setMode, key, hereSeats,
 } from '../room.js';
 
 const valid = new Set(['lemon', 'crane', 'melon']);
@@ -35,16 +35,18 @@ test('rejoining updates the name', () => {
   assert.equal(r.seats[0].name, 'Big Kid');
 });
 
-test('third player is refused while both are connected', () => {
+test('third player takes the next empty seat (rooms hold four)', () => {
   const r = twoPlayers();
-  assert.deepEqual(join(r, 'c', 'X'), { error: 'full' });
+  assert.deepEqual(join(r, 'c', 'X'), { seat: 2 });
 });
 
-test('newcomer takes a disconnected seat', () => {
+test('newcomer takes a disconnected seat once all four are taken', () => {
   const r = twoPlayers();
+  join(r, 'c', 'C');
+  join(r, 'd', 'D');
   setConnected(r, 1, false);
-  assert.deepEqual(join(r, 'c', 'Grandpa'), { seat: 1 });
-  assert.equal(r.seats[1].playerId, 'c');
+  assert.deepEqual(join(r, 'e', 'Grandpa'), { seat: 1 });
+  assert.equal(r.seats[1].playerId, 'e');
   assert.equal(r.seats[1].connected, true);
 });
 
@@ -98,12 +100,25 @@ test('pass with no one else is refused', () => {
   assert.equal(pass(r, 0), 'no-one-to-pass-to');
 });
 
-test('take turn only when the holder is away', () => {
+test('take turn works any time in turns mode, even while the holder is here', () => {
   const r = twoPlayers();
-  assert.equal(takeTurn(r, 1), 'holder-is-here');
-  setConnected(r, 0, false);
+  r.current = 'ab';
   assert.equal(takeTurn(r, 1), null);
   assert.equal(r.turn, 1);
+  assert.equal(r.current, '');
+  setConnected(r, 0, false);
+  assert.equal(takeTurn(r, 0), null);
+  assert.equal(r.turn, 0);
+});
+
+test('take turn is a no-op for the holder and refused after the game', () => {
+  const r = twoPlayers();
+  r.current = 'ab';
+  assert.equal(takeTurn(r, 0), null);
+  assert.equal(r.current, 'ab');
+  r.over = true;
+  assert.equal(takeTurn(r, 1), 'game-over');
+  assert.equal(r.turn, 0);
 });
 
 test('leaving hands the turn over', () => {
@@ -311,6 +326,103 @@ test('turns: key needs the turn; the holder can key', () => {
   assert.equal(key(r, 1, 'a'), 'not-your-turn');
   assert.equal(key(r, 0, 'a'), null);
   assert.equal(r.current, 'a');
+});
+
+// ---- Up to four players ----
+
+function fourPlayers() {
+  const r = createRoom('FROG', 'lemon', 0);
+  ['a', 'b', 'c', 'd'].forEach((id) => join(r, id, id));
+  return r;
+}
+
+test('four players can join; a fifth is refused or takes an away seat', () => {
+  const r = fourPlayers();
+  assert.equal(r.seats.length, 4);
+  assert.deepEqual(join(r, 'e', 'E'), { error: 'full' });
+  setConnected(r, 2, false);
+  assert.deepEqual(join(r, 'e', 'E'), { seat: 2 });
+});
+
+test('a newcomer takes the first empty seat before an away one', () => {
+  const r = fourPlayers();
+  setConnected(r, 0, false);
+  leave(r, 3);
+  assert.deepEqual(join(r, 'e', 'E'), { seat: 3 });
+});
+
+test('hereSeats lists only occupied, connected seats', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  leave(r, 2);
+  assert.deepEqual(hereSeats(r), [0, 3]);
+});
+
+test('three here: an accepted guess does not auto-pass', () => {
+  const r = fourPlayers();
+  setConnected(r, 3, false);
+  guess(r, 0, 'crane', valid);
+  assert.equal(r.turn, 0);
+});
+
+test('two here among four seats: auto-pass still happens', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  setConnected(r, 3, false);
+  guess(r, 0, 'crane', valid);
+  assert.equal(r.turn, 2);
+});
+
+test('pass with a target moves the turn; without one it must be unambiguous', () => {
+  const r = fourPlayers();
+  r.current = 'ab';
+  assert.equal(pass(r, 0), 'choose-who');
+  assert.equal(pass(r, 0, 2), null);
+  assert.equal(r.turn, 2);
+  assert.equal(r.current, '');
+  assert.equal(pass(r, 2, 0), null); // back again
+  assert.equal(r.turn, 0);
+});
+
+test('pass rejects self, away and unknown targets', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  assert.equal(pass(r, 0, 1), 'bad-target');
+  assert.equal(pass(r, 0, 0), 'bad-target');
+  assert.equal(pass(r, 0, 7), 'bad-target');
+  assert.equal(pass(r, 0, '2'), 'bad-target');
+  assert.equal(r.turn, 0);
+});
+
+test('pass with only one valid target needs no target; with none it is refused', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  setConnected(r, 3, false);
+  assert.equal(pass(r, 0), null);
+  assert.equal(r.turn, 2);
+  setConnected(r, 0, false);
+  setConnected(r, 2, false);
+  setConnected(r, 2, true);
+  assert.equal(pass(r, 2), 'no-one-to-pass-to');
+});
+
+test('leaving as holder passes to the next here seat, else any occupied seat', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  leave(r, 0);
+  assert.equal(r.turn, 2);
+
+  const r2 = fourPlayers();
+  setConnected(r2, 1, false);
+  setConnected(r2, 2, false);
+  setConnected(r2, 3, false);
+  leave(r2, 0);
+  assert.equal(r2.turn, 1);
+
+  const r3 = fourPlayers();
+  r3.turn = 3;
+  leave(r3, 3); // wraps around to seat 0
+  assert.equal(r3.turn, 0);
 });
 
 test('key after the game is over is refused in either mode', () => {
