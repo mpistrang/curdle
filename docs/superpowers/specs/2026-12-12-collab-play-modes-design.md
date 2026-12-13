@@ -99,3 +99,18 @@ buttons", and "the glass has to stay, that's the whole point of the game".
   together sheet's "room" step): Share, Take turns / Free for all, Change name,
   Leave. Mode-change notes still appear as toasts.
 - Replaces the abandoned "Pass to…" pop-up idea.
+
+## Dismissible name tip (user, 2026-12-13)
+
+User: "I like the tap-your-name thing. Can we make this a tool tip that shows by
+default but can then be dismissed."
+
+- Banner text goes back to short: "Your turn!", "<name>'s turn",
+  "Playing together", "Waiting for someone to join…".
+- A small tip bubble pointing at the names line, shown by default in Take turns
+  when someone else is here: on my turn "Tap a name to pass the turn."; on
+  someone else's turn "Tap your name to take the turn back."
+- An × (≥40px tap target, labelled "Hide tip") dismisses it; remembered in
+  localStorage (`curdle-name-tip-dismissed`) so it never returns on that device.
+  One dismissal hides both variants. Not shown in Free for all or while alone.
+- Must not hide the glass, overlap the board, or make 375×667 scroll.
