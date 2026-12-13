@@ -67,6 +67,8 @@ test('second client joins and both receive state with two seats', async () => {
   const sb = nextState(b);
   const res = await emit(b, 'join', { code: code.toLowerCase(), playerId: 'pb', name: 'Bo' });
   assert.equal(res.seat, 1);
+  // Clients rely on the normalized code in the ack (typed lowercase above).
+  assert.equal(res.code, code);
   for (const s of [await sa, await sb]) assert.equal(s.seats.filter(Boolean).length, 2);
 });
 

@@ -10,8 +10,12 @@ const WAKING_AFTER_MS = 2000;
 const KEEPALIVE_MS = 300000;
 const ACK_TIMEOUT_MS = 15000; // an unanswered emit must not hang a promise forever
 
-export function connect({ onState = () => {}, onStatus = () => {}, onError = () => {} } = {}) {
-  const socket = io(COLLAB_URL, {
+// `io` is injectable so tests can pass a fake socket.
+export function connect(
+  { onState = () => {}, onStatus = () => {}, onError = () => {} } = {},
+  { io: makeSocket = io } = {},
+) {
+  const socket = makeSocket(COLLAB_URL, {
     transports: ['websocket', 'polling'],
     reconnection: true,
     reconnectionAttempts: Infinity,
@@ -75,22 +79,33 @@ export function connect({ onState = () => {}, onStatus = () => {}, onError = () 
 
   function enterRoom(ack, name) {
     if (!ack?.ok) return;
-    collab.code = ack.code ?? collab.code;
+    collab.code = ack.code;
     collab.mySeat = ack.seat;
     lastName = name;
     startKeepalive();
   }
 
   function clearRoom() {
+    clearTimeout(retryTimer);
     collab.code = null;
     collab.mySeat = null;
     stopKeepalive();
   }
 
   // ---------- socket events ----------
+  // Only these mean the server definitively refused us; anything else
+  // (timeout, dropped mid-flight, slow-down, server-error) is worth retrying.
+  const REJECTED = new Set(['no-such-room', 'full', 'bad-code', 'bad-name', 'bad-player']);
+  const RETRY_MS = 3000;
+  let rejoining = false;
+  let retryTimer = null;
+
   async function rejoin() {
+    if (rejoining) return; // a connect and a retry can overlap
+    rejoining = true;
     const code = collab.code;
     const ack = await request('join', { code, playerId: getPlayerId(), name: lastName });
+    rejoining = false;
     if (collab.code !== code) {
       // leave() ran while we were rejoining; undo the seat the server just gave us.
       if (ack?.ok) socket.emit('leave', {});
@@ -101,9 +116,17 @@ export function connect({ onState = () => {}, onStatus = () => {}, onError = () 
       onState(ack.view); // catch up on anything broadcast while we were away
       return;
     }
+    if (!REJECTED.has(ack?.error)) {
+      // Keep the room: the next connect retries, or this timer if still connected.
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        if (!closed && collab.code && socket.connected) rejoin();
+      }, RETRY_MS);
+      return;
+    }
     clearRoom();
     // A vanished room is expected (expiry, lost Redis); the UI words it kindly.
-    onError(ack?.error === 'no-such-room' ? 'room-gone' : (ack?.error ?? 'server-error'));
+    onError(ack.error === 'no-such-room' ? 'room-gone' : ack.error);
   }
 
   socket.on('connect', () => {

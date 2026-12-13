@@ -187,7 +187,7 @@ export function createCollabServer({ store, allowedOrigins, log = silentLog }) {
       if (result.error) return reply({ error: result.error });
       seatSocket(room, result.seat, playerId);
       broadcast(room);
-      reply({ ok: true, seat: result.seat, view: rules.publicView(room) });
+      reply({ ok: true, code, seat: result.seat, view: rules.publicView(room) });
       save(room);
     });
 
