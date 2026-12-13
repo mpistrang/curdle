@@ -520,8 +520,56 @@ body.in-room .play { gap: 10px; }
   line-height: 1.2;
 }
 .turn-banner.mine { background: var(--lemon); }
-/* "Grandpa's turn — tap your name to take over" needs two lines on a phone. */
-.turn-banner span { min-width: 0; text-wrap: balance; }
+/* "Waiting for someone to join…" beside Share takes two lines on a small phone. */
+#turn-text { min-width: 0; text-wrap: balance; }
+/* With the tip beside it the banner stays one line (44px): a long name ends in "…". */
+.turn-banner:has(.name-tip:not([hidden])) #turn-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The name tip: a milk bubble filling the right of the banner's row, with a
+   point poking up at the names. Inside the banner rather than a row of its
+   own, so showing it never adds height (the glass and board keep their room).
+   The negative margins let it use the banner's padding: 40px tall, flush
+   with its border. */
+.name-tip {
+  position: relative;
+  flex: 0 1 auto;
+  max-width: 62%;
+  min-height: 40px;
+  margin: -4px -6px -4px auto;
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  border: 2px solid var(--ink);
+  border-radius: 20px;
+  background: var(--milk);
+  font-size: 0.85rem;
+  line-height: 1.1;
+}
+.name-tip[hidden] { display: none; }
+.name-tip::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  left: 22px;
+  width: 11px; height: 11px;
+  background: var(--milk);
+  border: solid var(--ink);
+  border-width: 2px 0 0 2px;
+  transform: rotate(45deg);
+}
+#name-tip-text { min-width: 0; }
+/* At least 40px to tap: it overlaps the bubble's own border. */
+.tip-close {
+  flex: none;
+  width: 40px; height: 40px;
+  margin: -2px -2px -2px 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  font-size: 1.4rem;
+  line-height: 1;
+  color: var(--ink-soft);
+}
 .turn-banner .btn { flex: none; }
 
 /* The in-room menu (the people icon). */

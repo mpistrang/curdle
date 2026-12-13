@@ -125,6 +125,13 @@
         </div>
         <div id="turn-banner" class="turn-banner">
           <span id="turn-text" role="status" aria-live="polite"></span>
+          <!-- How to pass or take the turn, pointing up at the names. It sits in
+               the banner's own row so it never pushes the board down or covers
+               the glass. Shown until dismissed once (remembered on this device). -->
+          <div id="name-tip" class="name-tip" hidden>
+            <span id="name-tip-text"></span>
+            <button class="tip-close" id="name-tip-close" type="button" aria-label="Hide tip">×</button>
+          </div>
           <!-- Only while alone: the one moment Share is needed on screen. -->
           <button class="btn small" id="share-banner-btn" type="button" hidden>Share</button>
         </div>

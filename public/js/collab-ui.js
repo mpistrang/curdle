@@ -293,9 +293,11 @@ function renderBar(next) {
     btn.className = `player ${seat.connected ? 'here' : 'away'}`;
     btn.textContent = mine ? `${seat.name} (you)` : seat.name;
     let action = null;
+    // Every label starts with or contains the visible name (WCAG label-in-name),
+    // so voice control ("tap Gran") still finds it.
     if (mine && canTake) {
       action = () => collab.take();
-      btn.setAttribute('aria-label', 'Take the turn');
+      btn.setAttribute('aria-label', `${btn.textContent} — take the turn`);
     } else if (!mine && canPass && seat.connected) {
       action = () => collab.pass(i);
       btn.setAttribute('aria-label', `Pass to ${seat.name}`);
@@ -321,10 +323,15 @@ function renderBar(next) {
   else if (!live) text = 'Reconnecting…';
   else if (alone) text = 'Waiting for someone to join…';
   else if (free) text = 'Playing together';
-  else if (myTurn) text = canPass ? 'Your turn! Tap a name to pass' : 'Your turn!';
-  else if (!holder) text = '…';
-  else text = canTake ? `${holder.name}'s turn — tap your name to take over` : `${holder.name}'s turn`;
+  else if (myTurn) text = 'Your turn!';
+  else text = holder ? `${holder.name}'s turn` : '…';
   $('turn-text').textContent = text;
+
+  // The how-to lives in a dismissible tip rather than the banner, so the
+  // banner stays short once they've got it.
+  const tip = canPass ? 'Tap a name to pass the turn.' : canTake ? 'Tap your name to take the turn back.' : null;
+  $('name-tip-text').textContent = tip ?? '';
+  $('name-tip').hidden = !tip || tipDismissed();
   $('turn-banner').classList.toggle('mine', live && (myTurn || free));
   $('share-banner-btn').hidden = !(live && alone);
 }
@@ -370,6 +377,21 @@ $('leave-btn').addEventListener('click', () => {
   sheet.close(); // with no room left, its close handler just tidies up
   // Tell the server, then hang up; neither should hold up going back to solo.
   c?.leave().finally(() => c.disconnect());
+});
+
+// One dismissal hides both tips for good on this device. The flag in memory
+// keeps it hidden for this visit even if storage is blocked (private mode).
+const TIP_KEY = 'curdle-name-tip-dismissed';
+let tipHidden = false;
+function tipDismissed() {
+  if (tipHidden) return true;
+  try { tipHidden = localStorage.getItem(TIP_KEY) === '1'; } catch { /* storage blocked: show it */ }
+  return tipHidden;
+}
+$('name-tip-close').addEventListener('click', () => {
+  tipHidden = true;
+  try { localStorage.setItem(TIP_KEY, '1'); } catch { /* private mode: hidden until reload */ }
+  $('name-tip').hidden = true;
 });
 
 // From the banner while alone, or from the menu any time.

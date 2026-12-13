@@ -70,7 +70,8 @@ unchanged and stays fully offline; "Play together" needs the collab server.
 
 In a room the screen stays as simple as solo: the glass, the board and the
 keyboard, plus one line with the room code and everyone's names and one banner
-saying whose turn it is. Turns change hands by tapping names. **Take turns**:
+saying whose turn it is. Turns change hands by tapping names; a small tip in
+the banner says so until you close it with its ×. **Take turns**:
 one person types at a time; on your turn, tap someone's name to pass to them
 (only people who are here); on someone else's turn, tap your own name to take
 over. With two players the turn also passes on its own after each guess.
