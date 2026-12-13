@@ -25,6 +25,11 @@ const MESSAGES = {
   'not-your-turn': "It's not your turn.",
   'holder-is-here': "They're still here, so it's still their turn.",
   'no-one-to-pass-to': 'There is no one to pass to yet.',
+  'choose-who': 'Tap who to pass to.',
+  'bad-target': "They're not here right now. Pick someone else.",
+  'free-mode': "Everyone's typing together now, so there are no turns.",
+  'bad-mode': "That didn't switch. Try again?",
+  'game-over': 'This game is over. Try a new word!',
 };
 const GENERIC = 'Something went wrong. Try again?';
 const say = (code) => MESSAGES[code] ?? GENERIC;
@@ -246,13 +251,25 @@ function forgetRoom() {
 
 // ---------- in-room bar ----------
 
+const MODE_NAMES = { turns: 'Take turns', free: 'Free for all' };
+
+// The bar's height changes with the players and the Pass buttons; styles.css
+// sizes the tiles from it so the board and keyboard still fit on a phone.
+new ResizeObserver(() => {
+  document.body.style.setProperty('--bar-h', `${bar.offsetHeight}px`);
+}).observe(bar);
+
 function renderBar(next) {
+  // Notes only compare two views of the same room: the first after joining has
+  // nothing to compare with (hideBar clears `view`), so it never toasts.
+  if (view) announceChanges(view, next);
   view = next;
   const me = collab.mySeat;
-  const other = me === null ? null : view.seats[1 - me];
+  const free = view.mode === 'free';
   const holder = view.turn === null ? null : view.seats[view.turn];
   const myTurn = view.turn !== null && view.turn === me;
   const live = status === 'connected';
+  const others = view.seats.flatMap((seat, i) => (seat && i !== me ? [{ ...seat, i }] : []));
 
   $('room-code').textContent = view.code;
   $('players').replaceChildren(...view.seats.flatMap((seat, i) => {
@@ -267,20 +284,53 @@ function renderBar(next) {
     return [li];
   }));
 
+  for (const [mode, id] of [['turns', 'mode-turns-btn'], ['free', 'mode-free-btn']]) {
+    const btn = $(id);
+    btn.setAttribute('aria-pressed', String(view.mode === mode));
+    btn.disabled = !live;
+  }
+
   let text;
   // Paused (hidden or idle a while): collab.js resumes on any key or tap.
   if (status === 'paused') text = 'Paused — tap to carry on';
   else if (!live) text = 'Reconnecting…';
-  else if (!other) text = 'Waiting for someone to join…';
+  else if (others.length === 0) text = 'Waiting for someone to join…';
+  else if (free) text = 'Playing together';
   else if (myTurn) text = 'Your turn!';
   else text = holder ? `${holder.name}'s turn` : '…';
   $('turn-text').textContent = text;
-  $('turn-banner').classList.toggle('mine', live && myTurn);
+  $('turn-banner').classList.toggle('mine', live && (myTurn || free));
 
-  const pass = $('pass-btn');
-  pass.hidden = !(live && myTurn && other && !view.over);
-  if (other) pass.textContent = `Pass to ${other.name}`;
-  $('take-btn').hidden = !(live && !myTurn && holder && !holder.connected);
+  // Only players who are here can be passed to; with nobody here, no buttons.
+  const passTo = live && !free && myTurn && !view.over ? others.filter((o) => o.connected) : [];
+  $('pass-row').replaceChildren(...passTo.map(({ name, i }) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small';
+    btn.textContent = `Pass to ${name}`;
+    btn.addEventListener('click', () => act(() => collab.pass(i)));
+    return btn;
+  }));
+  $('pass-row').hidden = passTo.length === 0;
+  $('turn-banner').classList.toggle('many', passTo.length > 1);
+  // Any time it isn't mine in Take turns, even if the holder is here.
+  $('take-btn').hidden = !(live && !free && !myTurn && !view.over && others.length > 0);
+}
+
+// Notes for what changed between two consecutive views; never about me.
+function announceChanges(prev, next) {
+  const me = collab.mySeat;
+  next.seats.forEach((seat, i) => {
+    if (i === me) return;
+    const was = prev.seats[i];
+    if (seat && (!was || (was.name !== seat.name && !was.connected))) toast(`${seat.name} joined`);
+    else if (was?.connected && !seat?.connected) toast(`${was.name} left`);
+    else if (was && seat && !was.connected && seat.connected) toast(`${seat.name} is back`);
+  });
+  if (next.mode !== prev.mode && next.modeBy !== me) {
+    const who = next.seats[next.modeBy]?.name ?? 'Someone';
+    if (MODE_NAMES[next.mode]) toast(`${who} switched to ${MODE_NAMES[next.mode]}`);
+  }
 }
 
 async function act(request) {
@@ -288,7 +338,13 @@ async function act(request) {
   if (ack?.error) toast(say(ack.error));
 }
 
-$('pass-btn').addEventListener('click', () => act(() => collab.pass()));
+function switchMode(mode) {
+  if (!view || view.mode === mode) return;
+  act(() => collab.setMode(mode));
+}
+
+$('mode-turns-btn').addEventListener('click', () => switchMode('turns'));
+$('mode-free-btn').addEventListener('click', () => switchMode('free'));
 $('take-btn').addEventListener('click', () => act(() => collab.take()));
 
 $('leave-btn').addEventListener('click', () => {

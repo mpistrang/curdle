@@ -65,8 +65,16 @@ word and is not counted as a loss.
 
 ## Play together
 
-Two people can play the same word from different devices. Solo play is
+Up to four people can play the same word from different devices. Solo play is
 unchanged and stays fully offline; "Play together" needs the collab server.
+
+Anyone in the room can switch between two modes, and everyone sees a note
+saying who switched. **Take turns**: one person types at a time; with two
+players the turn passes on its own after each guess, with three or four the
+player whose turn it is picks who goes next ("Pass to Gran"), and anyone can
+"Take the turn" whenever it isn't theirs. **Free for all**: everyone types into
+the same row at once, and anyone can press Enter. Notes also say when someone
+joins, leaves or comes back.
 
 Two Render services: the static site (`curdle`) and a small Node web service
 (`curdle-collab`, in `server/`) that owns each room's game over Socket.IO.

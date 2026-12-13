@@ -403,11 +403,15 @@ button:focus-visible, .key:focus-visible { outline: 3px solid var(--ink); outlin
 .sheet > form .btn { width: 100%; }
 
 /* ---------- play together ---------- */
-/* In a room the bar takes ~80px above the board; shrink tiles to match so
-   small phones still fit without scrolling (the scene gives up the rest). */
-body.in-room { --tile: clamp(34px, min(13vw, calc((100dvh - 470px) / 7)), 60px); }
+/* In a room the bar sits above the board. Its height varies (up to four
+   players, the holder's Pass buttons), so collab-ui.js measures it into
+   --bar-h and the tiles shrink to match; small phones still fit without
+   scrolling. 376px is everything else (header, the scene at ~90px, gaps,
+   keyboard); the six rows and their gaps share what's left. */
+body.in-room { --tile: clamp(28px, min(13vw, calc((100dvh - 376px - var(--bar-h, 80px)) / 6)), 60px); }
+body.in-room .scene { min-height: 44px; }
 @media (min-width: 820px) and (min-height: 620px) {
-  body.in-room { --tile: clamp(40px, calc((100dvh - 410px) / 7), 62px); }
+  body.in-room { --tile: clamp(40px, calc((100dvh - 330px - var(--bar-h, 80px)) / 7), 62px); }
 }
 .collab-sheet form[method="dialog"] .btn { width: 100%; }
 
@@ -421,7 +425,7 @@ body.in-room { --tile: clamp(34px, min(13vw, calc((100dvh - 470px) / 7)), 60px);
   gap: 6px;
 }
 .collab-bar[hidden] { display: none; } /* `display: grid` would otherwise beat [hidden] */
-.bar-top { display: flex; align-items: center; gap: 8px; }
+.bar-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .room-code {
   margin: 0;
   font-family: var(--font-round);
@@ -430,11 +434,18 @@ body.in-room { --tile: clamp(34px, min(13vw, calc((100dvh - 470px) / 7)), 60px);
   white-space: nowrap;
 }
 .room-code strong { font-size: 1.35rem; font-weight: 700; letter-spacing: 0.06em; }
+/* Room code and players: one line when they fit, else the players wrap below. */
+.bar-mid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
 .players {
   list-style: none;
   margin: 0;
   padding: 0;
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
@@ -464,6 +475,14 @@ body.in-room { --tile: clamp(34px, min(13vw, calc((100dvh - 470px) / 7)), 60px);
 .players li.away::before { background: transparent; border-color: var(--curd); }
 .bar-actions { display: flex; gap: 6px; flex: none; }
 
+/* Two joined pill halves; the current mode is lemon, like "Your turn!". */
+.mode-switch { display: flex; flex: none; }
+.mode-switch .btn { padding: 4px 11px; font-size: 0.85rem; }
+.mode-switch .btn:first-child { border-radius: 999px 0 0 999px; }
+.mode-switch .btn:last-child { border-radius: 0 999px 999px 0; margin-left: -2px; }
+.mode-switch .btn[aria-pressed="true"] { background: var(--lemon); }
+.mode-switch .btn:disabled { opacity: 0.6; cursor: default; }
+
 .turn-banner {
   display: flex;
   align-items: center;
@@ -481,6 +500,16 @@ body.in-room { --tile: clamp(34px, min(13vw, calc((100dvh - 470px) / 7)), 60px);
 .turn-banner.mine { background: var(--lemon); }
 .turn-banner span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn-banner .btn { flex: none; }
+
+/* One button per player the holder can pass to (up to three). One sits beside
+   "Your turn!" as with two players; more get their own line in the banner. */
+.pass-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; min-width: 0; }
+.pass-row[hidden] { display: none; }
+.pass-row .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-banner.many { flex-wrap: wrap; border-radius: 22px; padding: 3px 4px 4px; row-gap: 2px; }
+.turn-banner.many span { flex: 1 0 100%; padding-left: 10px; }
+.turn-banner.many .pass-row { flex: 1 0 100%; }
+.turn-banner.many .btn { padding: 3px 10px; font-size: 0.85rem; }
 
 .collab-sheet .field-row { display: flex; gap: 8px; }
 .field {

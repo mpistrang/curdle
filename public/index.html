@@ -117,17 +117,26 @@
       <!-- Collab only (hidden in solo); filled by collab-ui.js. -->
       <div id="collab-bar" class="collab-bar" hidden>
         <div class="bar-top">
-          <p class="room-code">Room <strong id="room-code"></strong></p>
-          <ul id="players" class="players" aria-label="Players"></ul>
+          <div class="mode-switch" role="group" aria-label="How to play">
+            <button class="btn small" id="mode-turns-btn" type="button" aria-pressed="true">Take turns</button>
+            <button class="btn small" id="mode-free-btn" type="button" aria-pressed="false">Free for all</button>
+          </div>
           <div class="bar-actions">
             <button class="btn small" id="share-room-btn" type="button">Share</button>
             <button class="btn small" id="leave-btn" type="button">Leave</button>
           </div>
         </div>
+        <!-- Up to four players, so the code and list get a line of their own to wrap in. -->
+        <div class="bar-mid">
+          <p class="room-code">Room <strong id="room-code"></strong></p>
+          <ul id="players" class="players" aria-label="Players"></ul>
+        </div>
         <div id="turn-banner" class="turn-banner">
           <span id="turn-text" role="status" aria-live="polite"></span>
-          <button class="btn small" id="pass-btn" type="button" hidden></button>
           <button class="btn small" id="take-btn" type="button" hidden>Take the turn</button>
+          <!-- The holder's "Pass to <name>" buttons, one per other player here:
+               beside the text for one, on a line of their own for more. -->
+          <div id="pass-row" class="pass-row" hidden></div>
         </div>
       </div>
       <div id="board" class="board" role="grid" aria-label="Guesses"></div>
