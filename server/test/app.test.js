@@ -1,0 +1,212 @@
+// Integration tests: real Socket.IO clients against a real server on port 0.
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { io as connect } from 'socket.io-client';
+import { createCollabServer } from '../app.js';
+import { createStore } from '../store.js';
+import { createRoom } from '../room.js';
+
+const silent = { warn() {}, error() {}, info() {}, log() {} };
+const ORIGIN = 'http://test';
+
+let store, app, url, clients;
+
+beforeEach(async () => {
+  store = createStore({ log: silent });
+  app = createCollabServer({ store, allowedOrigins: [ORIGIN] });
+  await new Promise((r) => app.httpServer.listen(0, '127.0.0.1', r));
+  url = `http://127.0.0.1:${app.httpServer.address().port}`;
+  clients = [];
+});
+
+afterEach(async () => {
+  for (const c of clients) c.close();
+  await app.close();
+  await store.close();
+});
+
+async function client() {
+  const sock = connect(url, { transports: ['websocket'], forceNew: true, extraHeaders: { origin: ORIGIN } });
+  clients.push(sock);
+  await new Promise((resolve, reject) => {
+    sock.once('connect', resolve);
+    sock.once('connect_error', reject);
+  });
+  return sock;
+}
+
+const emit = (sock, event, payload) =>
+  new Promise((resolve) => (payload === undefined ? sock.emit(event, resolve) : sock.emit(event, payload, resolve)));
+const nextState = (sock) => new Promise((resolve) => sock.once('state', resolve));
+
+// Start a two-player room; both clients are seated and have drained the join broadcast.
+async function twoPlayers() {
+  const a = await client();
+  const created = await emit(a, 'create', { playerId: 'pa', name: 'Ann' });
+  const b = await client();
+  const sa = nextState(a);
+  const joined = await emit(b, 'join', { code: created.code, playerId: 'pb', name: 'Bo' });
+  await sa;
+  return { a, b, code: created.code, created, joined };
+}
+
+test('create returns a code, seat 0 and a view with no answer', async () => {
+  const a = await client();
+  const res = await emit(a, 'create', { playerId: 'pa', name: 'Ann' });
+  assert.equal(res.ok, true);
+  assert.match(res.code, /^[A-Z]{4}[2-9]?$/);
+  assert.equal(res.seat, 0);
+  assert.equal(res.view.answer, null);
+});
+
+test('second client joins and both receive state with two seats', async () => {
+  const a = await client();
+  const { code } = await emit(a, 'create', { playerId: 'pa', name: 'Ann' });
+  const b = await client();
+  const sa = nextState(a);
+  const sb = nextState(b);
+  const res = await emit(b, 'join', { code: code.toLowerCase(), playerId: 'pb', name: 'Bo' });
+  assert.equal(res.seat, 1);
+  for (const s of [await sa, await sb]) assert.equal(s.seats.filter(Boolean).length, 2);
+});
+
+test('type reaches the other seat; the non-turn seat gets not-your-turn', async () => {
+  const { a, b } = await twoPlayers();
+  const sb = nextState(b);
+  assert.deepEqual(await emit(a, 'type', { current: 'cr' }), { ok: true });
+  assert.equal((await sb).current, 'cr');
+  assert.deepEqual(await emit(b, 'type', { current: 'cr' }), { error: 'not-your-turn' });
+});
+
+test('valid guess broadcasts one guess and keeps the answer hidden', async () => {
+  // Known answer, so the guess can't accidentally win.
+  await store.save(createRoom('FROG', 'plumb', Date.now()));
+  const a = await client();
+  await emit(a, 'join', { code: 'FROG', playerId: 'pa', name: 'Ann' });
+  const b = await client();
+  await emit(b, 'join', { code: 'FROG', playerId: 'pb', name: 'Bo' });
+  const sa = nextState(a);
+  const sb = nextState(b);
+  assert.deepEqual(await emit(a, 'guess', { word: 'crane' }), { ok: true });
+  for (const s of [await sa, await sb]) {
+    assert.equal(s.guesses.length, 1);
+    assert.equal(s.answer, null);
+  }
+});
+
+test('third client gets full; unknown room and bad code are rejected', async () => {
+  const { code } = await twoPlayers();
+  const c = await client();
+  assert.deepEqual(await emit(c, 'join', { code, playerId: 'pc', name: 'Cy' }), { error: 'full' });
+  assert.deepEqual(await emit(c, 'join', { code: 'MOON', playerId: 'pc', name: 'Cy' }), { error: 'no-such-room' });
+  assert.deepEqual(await emit(c, 'join', { code: 'fr0g', playerId: 'pc', name: 'Cy' }), { error: 'bad-code' });
+  assert.deepEqual(await emit(c, 'join', { code, playerId: 'pc', name: '   ' }), { error: 'bad-name' });
+});
+
+test('reconnect: disconnect marks seat offline; same playerId gets the seat back', async () => {
+  const { a, b, code } = await twoPlayers();
+  const sb = nextState(b);
+  a.close();
+  assert.equal((await sb).seats[0].connected, false);
+  const a2 = await client();
+  const res = await emit(a2, 'join', { code, playerId: 'pa', name: 'Ann' });
+  assert.equal(res.seat, 0);
+  assert.equal(res.view.turn, 0);
+});
+
+test('pass moves the turn', async () => {
+  const { a, b } = await twoPlayers();
+  const sb = nextState(b);
+  assert.deepEqual(await emit(a, 'pass'), { ok: true });
+  assert.equal((await sb).turn, 1);
+});
+
+test('leave frees the seat and broadcasts', async () => {
+  const { a, b } = await twoPlayers();
+  const sb = nextState(b);
+  assert.deepEqual(await emit(a, 'leave'), { ok: true });
+  const s = await sb;
+  assert.equal(s.seats[0], null);
+  assert.equal(s.turn, 1);
+  assert.deepEqual(await emit(a, 'pass'), { error: 'not-in-room' });
+});
+
+test('rename cleans the name and rejects empty ones', async () => {
+  const { a, b } = await twoPlayers();
+  assert.deepEqual(await emit(a, 'rename', { name: '  ' }), { error: 'bad-name' });
+  const sb = nextState(b);
+  assert.deepEqual(await emit(a, 'rename', { name: '  Annie   B ' }), { ok: true });
+  assert.equal((await sb).seats[0].name, 'Annie B');
+});
+
+test('events before joining ack not-in-room', async () => {
+  const c = await client();
+  assert.deepEqual(await emit(c, 'guess', { word: 'crane' }), { error: 'not-in-room' });
+  assert.deepEqual(await emit(c, 'take'), { error: 'not-in-room' });
+});
+
+test('malformed payloads and missing acks never crash the server', async () => {
+  const c = await client();
+  assert.equal((await emit(c, 'create', 'oops')).error, 'bad-name');
+  assert.equal((await emit(c, 'join', null)).error, 'bad-code');
+  c.emit('create');
+  c.emit('join', 42);
+  c.emit('guess', { word: 1 });
+  const res = await emit(c, 'create', { playerId: 'p', name: 'Zed' });
+  // The earlier ack-less `create` may have already seated this socket.
+  assert.ok(res.ok || res.error === 'already-in-room');
+  assert.deepEqual(await emit(c, 'guess', 'x'), { error: 'too-short' });
+  c.emit('guess', { word: 'crane' }); // no ack
+  assert.equal((await emit(c, 'rename', { name: 'Z' })).ok, true);
+});
+
+test('two simultaneous joins on an unloaded room share one Room object', async () => {
+  await store.save(createRoom('MILK', 'plumb', Date.now()));
+  const a = await client();
+  const b = await client();
+  const [ra, rb] = await Promise.all([
+    emit(a, 'join', { code: 'MILK', playerId: 'pa', name: 'Ann' }),
+    emit(b, 'join', { code: 'MILK', playerId: 'pb', name: 'Bo' }),
+  ]);
+  assert.deepEqual([ra.seat, rb.seat].sort(), [0, 1]);
+});
+
+test('rate limit: bursts beyond 40 events get slow-down', async () => {
+  const c = await client();
+  const results = await Promise.all(Array.from({ length: 60 }, () => emit(c, 'pass')));
+  assert.ok(results.some((r) => r.error === 'slow-down'));
+});
+
+test('take lets the remaining player carry on when the holder is offline', async () => {
+  const { a, b } = await twoPlayers();
+  const sb = nextState(b);
+  a.close();
+  await sb;
+  const s2 = nextState(b);
+  assert.deepEqual(await emit(b, 'take'), { ok: true });
+  assert.equal((await s2).turn, 1);
+});
+
+test('new-word is refused mid-game', async () => {
+  const { a } = await twoPlayers();
+  assert.deepEqual(await emit(a, 'new-word'), { error: 'not-over' });
+});
+
+test('origin check: a client with a disallowed Origin header cannot connect', async () => {
+  const evil = connect(url, { transports: ['websocket'], forceNew: true, reconnection: false, extraHeaders: { origin: 'http://evil' } });
+  clients.push(evil);
+  const err = await new Promise((resolve) => {
+    evil.once('connect_error', resolve);
+    evil.once('connect', () => resolve(null));
+  });
+  assert.ok(err, 'expected connect_error');
+});
+
+test('GET /api/ping answers pong with CORS for allowed origins only', async () => {
+  const ok = await fetch(`${url}/api/ping`, { headers: { origin: ORIGIN } });
+  assert.equal(await ok.text(), 'pong');
+  assert.equal(ok.headers.get('access-control-allow-origin'), ORIGIN);
+  const other = await fetch(`${url}/api/ping`, { headers: { origin: 'http://evil' } });
+  assert.equal(await other.text(), 'pong');
+  assert.equal(other.headers.get('access-control-allow-origin'), null);
+});
