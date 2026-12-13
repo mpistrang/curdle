@@ -28,9 +28,9 @@ afterEach(async () => {
 async function client() {
   const sock = connect(url, { transports: ['websocket'], forceNew: true, extraHeaders: { origin: ORIGIN } });
   clients.push(sock);
-  await new Promise((resolve, reject) => {
-    sock.once('connect', resolve);
-    sock.once('connect_error', reject);
+  await withTimeout('the client to connect', (done, fail) => {
+    sock.once('connect', done);
+    sock.once('connect_error', fail);
   });
   return sock;
 }
@@ -41,23 +41,30 @@ async function client() {
 const WAIT_MS = 2000;
 function withTimeout(label, start) {
   return new Promise((resolve, reject) => {
-    let cleanup = () => {};
+    let cleanup;
     const timer = setTimeout(() => {
-      cleanup();
+      // `start` may return anything (socket.emit returns the socket), so only
+      // call it when it is a function, or this throws before reject runs.
+      if (typeof cleanup === 'function') cleanup();
       reject(new Error(`timed out waiting for ${label}`));
     }, WAIT_MS);
     const done = (value) => {
       clearTimeout(timer);
       resolve(value);
     };
-    cleanup = start(done) ?? cleanup;
+    const fail = (err) => {
+      clearTimeout(timer);
+      reject(err);
+    };
+    cleanup = start(done, fail);
   });
 }
 
 const emit = (sock, event, payload) =>
-  withTimeout(`ack of '${event}'`, (done) =>
-    payload === undefined ? sock.emit(event, done) : sock.emit(event, payload, done),
-  );
+  withTimeout(`ack of '${event}'`, (done) => {
+    if (payload === undefined) sock.emit(event, done);
+    else sock.emit(event, payload, done);
+  });
 const nextState = (sock) =>
   withTimeout('next state', (done) => {
     sock.once('state', done);
@@ -263,9 +270,9 @@ test('new-word is refused mid-game', async () => {
 test('origin check: a client with a disallowed Origin header cannot connect', async () => {
   const evil = connect(url, { transports: ['websocket'], forceNew: true, reconnection: false, extraHeaders: { origin: 'http://evil' } });
   clients.push(evil);
-  const err = await new Promise((resolve) => {
-    evil.once('connect_error', resolve);
-    evil.once('connect', () => resolve(null));
+  const err = await withTimeout('the refused connection to report', (done) => {
+    evil.once('connect_error', done);
+    evil.once('connect', () => done(null));
   });
   assert.ok(err, 'expected connect_error');
 });
@@ -318,7 +325,9 @@ test('a socket that drops while join is loading the room does not become a ghost
   const gate = new Promise((r) => (release = r));
   const realGet = store.get;
   let entered;
-  const inLoad = new Promise((r) => (entered = r));
+  const inLoad = withTimeout('the server to start loading the room', (done) => {
+    entered = done;
+  });
   store.get = async (code) => {
     entered();
     await gate;
@@ -328,7 +337,11 @@ test('a socket that drops while join is loading the room does not become a ghost
   a.emit('join', { code: 'MILK', playerId: 'pa', name: 'Ann' }, () => {});
   await inLoad; // make sure the server is mid-await before the drop
   a.close();
-  while (app.io.sockets.sockets.size > 0) await new Promise((r) => setTimeout(r, 5));
+  const deadline = Date.now() + WAIT_MS;
+  while (app.io.sockets.sockets.size > 0) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for the server to drop the closed socket');
+    await new Promise((r) => setTimeout(r, 5));
+  }
   release();
   await new Promise((r) => setTimeout(r, 50));
   const b = await client();
