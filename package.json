@@ -8,6 +8,7 @@
     "test": "node --test \"test/*.test.js\"",
     "test:server": "npm test --prefix server",
     "words": "node scripts/build-words.mjs",
-    "images": "sh scripts/images.sh"
+    "images": "sh scripts/images.sh",
+    "vendor": "mkdir -p public/js/vendor && cp server/node_modules/socket.io-client/dist/socket.io.esm.min.js public/js/vendor/"
   }
 }
