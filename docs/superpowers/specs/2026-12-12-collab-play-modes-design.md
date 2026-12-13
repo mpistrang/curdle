@@ -76,3 +76,26 @@ lock (adds UI and waiting, not what the user asked for).
     the server's check-in.
   - Server checks in more often (Socket.IO `pingInterval` 10 s, `pingTimeout`
     10 s) so a phone that drops silently is noticed in about 10-20 s.
+
+## Simplify the room screen (user, 2026-12-13)
+
+The user tried it locally: "I fear this is too complicated … the number of
+buttons", and "the glass has to stay, that's the whole point of the game".
+
+- **On screen in a room:** one line with the room code and player names
+  (here/away dots, "(you)"), one banner, then the glass, board and keyboard as
+  in solo play. **The glass is always visible** at a readable size.
+- **No pass/take buttons.** Tap a name instead:
+  - My turn: tap another player's name to pass to them (only players who are
+    here). Banner: "Your turn! Tap a name to pass". With 2 here, the turn still
+    passes automatically after each accepted guess.
+  - Someone else's turn: tap your own name to take the turn. Banner:
+    "<name>'s turn — tap your name to take over".
+  - Names are real buttons (big enough to tap, at least 40px high), so this
+    also works with a keyboard and screen readers.
+- **While alone:** banner "Waiting for someone to join…" with a Share button
+  inside it (the only moment Share is needed on screen).
+- **Everything else moves into the people-icon menu** (the existing Play
+  together sheet's "room" step): Share, Take turns / Free for all, Change name,
+  Leave. Mode-change notes still appear as toasts.
+- Replaces the abandoned "Pass to…" pop-up idea.
