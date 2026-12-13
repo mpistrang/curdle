@@ -1,0 +1,21 @@
+{
+  "name": "curdle-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "express": "^4",
+    "ioredis": "^5",
+    "socket.io": "^4"
+  },
+  "devDependencies": {
+    "socket.io-client": "4.8.4"
+  }
+}

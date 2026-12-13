@@ -1,0 +1,322 @@
+// Collab screens: the "Play together" sheet (name, start/join, waiting,
+// errors) and the in-room bar above the board. Loaded on demand by app.js, so
+// solo play never needs this file or the socket library behind it.
+// All names and codes are untrusted: they only ever go in via textContent.
+
+import { connect } from './collab.js';
+import { getName, setName } from './identity.js';
+import { enterRemote, applyRemoteState, exitRemote, toast } from './app.js';
+
+const $ = (id) => document.getElementById(id);
+const sheet = $('collab');
+const bar = $('collab-bar');
+
+// Every code the server or collab.js can send, in words a grandparent can act on.
+const MESSAGES = {
+  'room-gone': 'That game has ended',
+  'no-such-room': "We couldn't find that game. Check the code?",
+  'bad-code': 'Room codes look like FROG. Check the code?',
+  full: 'This game is full.',
+  'bad-name': 'Please type a name first.',
+  timeout: "The game server didn't answer. Try again?",
+  // A request that timed out may still have seated our old connection.
+  'already-in-room': 'That got stuck. Try again?',
+  'slow-down': 'Whoa, too fast! Wait a moment and try again.',
+  'not-your-turn': "It's not your turn.",
+  'holder-is-here': "They're still here, so it's still their turn.",
+  'no-one-to-pass-to': 'There is no one to pass to yet.',
+};
+const GENERIC = 'Something went wrong. Try again?';
+const say = (code) => MESSAGES[code] ?? GENERIC;
+
+let collab = null;   // live connection, or null
+let connId = 0;      // bumps per connection so a dropped one's events are ignored
+let status = null;   // last status from collab.js
+let view = null;     // last view drawn in the bar
+let playing = false; // app.js is in remote mode (between enterRemote and exitRemote)
+let attempt = 0;     // bumps when the sheet is closed, cancelling a pending start/join
+let afterName = null; // what Continue on the name step leads to
+let statusWaiters = [];
+
+// ---------- entry point ----------
+
+/** Open the sheet; with `code` (from a ?room= link) go straight to joining. */
+export async function openCollab({ code } = {}) {
+  if (collab?.code) return showStep('room');
+  const next = code ? () => join(code) : () => showStep('choose');
+  if (!getName()) return askName(next);
+  next();
+}
+
+// ---------- sheet steps ----------
+
+function showStep(step) {
+  for (const s of sheet.querySelectorAll('section[data-step]')) s.hidden = s.dataset.step !== step;
+  if (step === 'choose') $('hello').textContent = `Hi, ${getName()}!`;
+  if (step === 'room') {
+    $('in-room-title').textContent = `You're in room ${collab.code}`;
+    $('in-room-name').textContent = `Playing as ${getName()}`;
+  }
+  if (!sheet.open) sheet.showModal();
+  sheet.querySelector(`section[data-step="${step}"] input, section[data-step="${step}"] .btn.primary`)?.focus();
+}
+
+function askName(next) {
+  afterName = next;
+  $('name-input').value = getName() ?? '';
+  showStep('name');
+}
+
+function showError(code, { canJoin = true } = {}) {
+  $('error-title').textContent = say(code);
+  $('error-join-btn').hidden = !canJoin;
+  showStep('error');
+}
+
+$('name-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = $('name-input').value.trim().replace(/\s+/g, ' ');
+  if (!name) return;
+  setName(name);
+  if (collab?.code) {
+    collab.rename(name).then((ack) => ack?.error && toast(say(ack.error)));
+  }
+  afterName?.();
+});
+
+$('start-btn').addEventListener('click', () => start());
+$('join-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  // Accept a pasted link as well as a typed code; the server checks the format.
+  const typed = $('code-input').value;
+  const code = (/[?&]room=([^&#\s]+)/.exec(typed)?.[1] ?? typed).trim();
+  if (code) join(code);
+});
+$('rename-btn').addEventListener('click', () => askName(() => showStep('choose')));
+$('room-rename-btn').addEventListener('click', () => askName(() => showStep('room')));
+$('error-start-btn').addEventListener('click', () => { forgetRoom(); start(); });
+$('error-join-btn').addEventListener('click', () => { forgetRoom(); showStep('choose'); });
+$('error-solo-btn').addEventListener('click', () => sheet.close());
+
+// Closing the sheet any way (button, Esc, backdrop) while not in a room means
+// "never mind": cancel what's pending and drop the connection.
+sheet.addEventListener('close', () => {
+  attempt++;
+  if (collab?.code) return;
+  forgetRoom();
+  hangUp();
+});
+
+// ---------- connecting ----------
+
+function ensureConnection() {
+  if (collab) return;
+  const id = ++connId;
+  const mine = (fn) => (arg) => { if (id === connId) fn(arg); };
+  collab = connect({ onState: mine(onState), onStatus: mine(onStatus), onError: mine(onError) });
+}
+
+function hangUp() {
+  connId++;
+  collab?.disconnect();
+  collab = null;
+  status = null;
+  statusWaiters = [];
+}
+
+// Resolves true once connected, false if the browser went offline. Requests
+// wait for this rather than queueing on the socket, whose 15 s ack timeout is
+// shorter than a free server's cold start.
+function whenConnected() {
+  if (status === 'connected') return Promise.resolve(true);
+  if (status === 'offline') return Promise.resolve(false);
+  return new Promise((resolve) => statusWaiters.push(resolve));
+}
+
+async function enter(request) {
+  const mine = ++attempt;
+  try {
+    await tryEnter(request, mine);
+  } catch (err) {
+    // Whatever threw (storage, crypto, a bad view), never leave a spinner.
+    console.error(err);
+    if (mine !== attempt) return;
+    hangUp();
+    showError(null);
+  }
+}
+
+async function tryEnter(request, mine) {
+  ensureConnection();
+  showWait();
+  const online = await whenConnected();
+  if (mine !== attempt) return;
+  if (!online) {
+    hangUp();
+    return goOffline();
+  }
+  const ack = await request(collab);
+  if (mine !== attempt) {
+    // The sheet was closed while we waited: don't leave a seat behind.
+    if (ack?.ok) collab?.leave();
+    return;
+  }
+  if (!ack?.ok) {
+    // Still outside a room: hang up on every error. Only a seated player
+    // pauses, so an open socket here would keep the free server awake for as
+    // long as the sheet is forgotten; and a timed-out create/join may have
+    // seated this socket anyway, which would refuse the next try
+    // (already-in-room). The next attempt opens a fresh connection.
+    hangUp();
+    if (ack?.error === 'bad-name') return askName(() => enter(request));
+    return showError(ack?.error);
+  }
+  enterRemote(collab, () => collab?.mySeat ?? null);
+  playing = true;
+  applyRemoteState(ack.view); // create doesn't broadcast, so this is the first view
+  history.replaceState(null, '', `/?room=${ack.code}`);
+  document.body.classList.add('in-room');
+  bar.hidden = false;
+  renderBar(ack.view);
+  sheet.close();
+}
+
+const start = () => enter((c) => c.create(getName()));
+const join = (code) => enter((c) => c.join(code, getName()));
+
+const waiting = () => sheet.open && !sheet.querySelector('section[data-step="wait"]').hidden;
+
+function showWait() {
+  const waking = status === 'waking';
+  $('wait-title').textContent = waking ? 'Waking up the game server…' : 'Connecting…';
+  $('wait-note').hidden = !waking;
+  if (!waiting()) showStep('wait');
+}
+
+function goOffline() {
+  sheet.close();
+  $('collab-offline').showModal();
+}
+
+// ---------- connection events ----------
+
+function onStatus(next) {
+  status = next;
+  if (next === 'connected' || next === 'offline') {
+    for (const resolve of statusWaiters) resolve(next === 'connected');
+    statusWaiters = [];
+  }
+  if (next === 'waking' && waiting()) showWait();
+  if (view && collab?.code) renderBar(view);
+}
+
+function onState(next) {
+  // Views can arrive before our create/join ack; the ack's view covers those.
+  if (!collab?.code) return;
+  applyRemoteState(next);
+  renderBar(next);
+}
+
+// A rejoin after a reconnect was refused or gave up: the room expired, someone
+// took our seat, or the server stopped answering. Say so kindly and offer a way
+// forward; never leave a stuck screen. Hang up too, so whatever they pick starts
+// on a fresh socket the server holds nothing against. The board stays as it
+// was until they pick; picking (or closing) calls forgetRoom.
+function onError(code) {
+  hangUp();
+  hideBar();
+  showError(code, { canJoin: code !== 'room-gone' });
+}
+
+function hideBar() {
+  bar.hidden = true;
+  document.body.classList.remove('in-room');
+  view = null;
+}
+
+// Back to solo with a clean address bar. Safe to call when already solo.
+function forgetRoom() {
+  if (new URLSearchParams(location.search).has('room')) history.replaceState(null, '', '/');
+  hideBar();
+  if (playing) {
+    playing = false;
+    exitRemote();
+  }
+}
+
+// ---------- in-room bar ----------
+
+function renderBar(next) {
+  view = next;
+  const me = collab.mySeat;
+  const other = me === null ? null : view.seats[1 - me];
+  const holder = view.turn === null ? null : view.seats[view.turn];
+  const myTurn = view.turn !== null && view.turn === me;
+  const live = status === 'connected';
+
+  $('room-code').textContent = view.code;
+  $('players').replaceChildren(...view.seats.flatMap((seat, i) => {
+    if (!seat) return [];
+    const li = document.createElement('li');
+    li.className = seat.connected ? 'here' : 'away';
+    li.textContent = i === me ? `${seat.name} (you)` : seat.name;
+    const note = document.createElement('span');
+    note.className = 'visually-hidden';
+    note.textContent = seat.connected ? ', here' : ', away';
+    li.append(note);
+    return [li];
+  }));
+
+  let text;
+  // Paused (hidden or idle a while): collab.js resumes on any key or tap.
+  if (status === 'paused') text = 'Paused — tap to carry on';
+  else if (!live) text = 'Reconnecting…';
+  else if (!other) text = 'Waiting for someone to join…';
+  else if (myTurn) text = 'Your turn!';
+  else text = holder ? `${holder.name}'s turn` : '…';
+  $('turn-text').textContent = text;
+  $('turn-banner').classList.toggle('mine', live && myTurn);
+
+  const pass = $('pass-btn');
+  pass.hidden = !(live && myTurn && other && !view.over);
+  if (other) pass.textContent = `Pass to ${other.name}`;
+  $('take-btn').hidden = !(live && !myTurn && holder && !holder.connected);
+}
+
+async function act(request) {
+  const ack = await request();
+  if (ack?.error) toast(say(ack.error));
+}
+
+$('pass-btn').addEventListener('click', () => act(() => collab.pass()));
+$('take-btn').addEventListener('click', () => act(() => collab.take()));
+
+$('leave-btn').addEventListener('click', () => {
+  const c = collab;
+  connId++; // its late events must not touch the solo board
+  collab = null;
+  status = null;
+  forgetRoom();
+  // Tell the server, then hang up; neither should hold up going back to solo.
+  c?.leave().finally(() => c.disconnect());
+});
+
+$('share-room-btn').addEventListener('click', async () => {
+  const code = view?.code;
+  if (!code) return;
+  const url = `${location.origin}/?room=${code}`;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Curdle', text: `Play Curdle with me! Room ${code}`, url });
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return; // they closed the share sheet
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Link copied');
+  } catch {
+    toast(`Couldn't copy. The room code is ${code}`);
+  }
+});

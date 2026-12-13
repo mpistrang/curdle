@@ -33,6 +33,9 @@
   <header class="top">
     <h1 class="wordmark">Curdle</h1>
     <div class="top-actions">
+      <button class="icon-btn" id="collab-btn" aria-label="Play together">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="8" r="3.2" /><circle cx="16.5" cy="9" r="2.6" /><path d="M2.8 19.5c.6-3.6 2.9-5.6 5.7-5.6s5.1 2 5.7 5.6M14.6 14.3c.6-.3 1.2-.4 1.9-.4 2.4 0 4.2 1.7 4.7 5.1" /></svg>
+      </button>
       <button class="icon-btn" id="help-btn" aria-label="How to play">?</button>
       <button class="icon-btn" id="stats-btn" aria-label="Your stats">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6" /></svg>
@@ -111,6 +114,22 @@
     </section>
 
     <section class="play">
+      <!-- Collab only (hidden in solo); filled by collab-ui.js. -->
+      <div id="collab-bar" class="collab-bar" hidden>
+        <div class="bar-top">
+          <p class="room-code">Room <strong id="room-code"></strong></p>
+          <ul id="players" class="players" aria-label="Players"></ul>
+          <div class="bar-actions">
+            <button class="btn small" id="share-room-btn" type="button">Share</button>
+            <button class="btn small" id="leave-btn" type="button">Leave</button>
+          </div>
+        </div>
+        <div id="turn-banner" class="turn-banner">
+          <span id="turn-text" role="status" aria-live="polite"></span>
+          <button class="btn small" id="pass-btn" type="button" hidden></button>
+          <button class="btn small" id="take-btn" type="button" hidden>Take the turn</button>
+        </div>
+      </div>
       <div id="board" class="board" role="grid" aria-label="Guesses"></div>
       <div id="keyboard" class="keyboard" aria-label="Keyboard"></div>
     </section>
@@ -134,19 +153,74 @@
   <dialog id="result" class="sheet">
     <h2 id="result-title"></h2>
     <p id="result-word" class="result-word"></p>
-    <div class="stat-row">
-      <div><strong id="st-played">0</strong><span>Played</span></div>
-      <div><strong id="st-win">0</strong><span>Win %</span></div>
-      <div><strong id="st-streak">0</strong><span>Streak</span></div>
-      <div><strong id="st-max">0</strong><span>Best streak</span></div>
+    <!-- Solo stats; hidden on a collab game's result (it isn't counted). -->
+    <div id="stats-block">
+      <div class="stat-row">
+        <div><strong id="st-played">0</strong><span>Played</span></div>
+        <div><strong id="st-win">0</strong><span>Win %</span></div>
+        <div><strong id="st-streak">0</strong><span>Streak</span></div>
+        <div><strong id="st-max">0</strong><span>Best streak</span></div>
+      </div>
+      <h3>Guesses it took</h3>
+      <ol id="dist" class="dist"></ol>
     </div>
-    <h3>Guesses it took</h3>
-    <ol id="dist" class="dist"></ol>
     <div class="actions">
       <button class="btn" id="share-btn" hidden>Copy result</button>
       <button class="btn primary" id="again-btn" hidden>New word</button>
       <form method="dialog" id="close-form"><button class="btn">Close</button></form>
     </div>
+  </dialog>
+
+  <!-- Play together. collab-ui.js shows one <section> at a time. -->
+  <dialog id="collab" class="sheet collab-sheet">
+    <section data-step="name" hidden>
+      <h2>What's your name?</h2>
+      <form id="name-form" class="field-row">
+        <input id="name-input" class="field" maxlength="16" autocomplete="nickname" aria-label="Your name" required>
+        <button class="btn primary">Continue</button>
+      </form>
+    </section>
+    <section data-step="choose" hidden>
+      <h2>Play together</h2>
+      <p id="hello" class="muted"></p>
+      <button class="btn primary big" id="start-btn" type="button">Start a game</button>
+      <p class="or">Got a room code?</p>
+      <form id="join-form" class="field-row">
+        <input id="code-input" class="field code" maxlength="200" placeholder="FROG" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code" required>
+        <button class="btn">Join a game</button>
+      </form>
+      <button class="link-btn" id="rename-btn" type="button">Change name</button>
+    </section>
+    <section data-step="wait" hidden>
+      <h2 id="wait-title"></h2>
+      <p id="wait-note" class="muted">This can take up to a minute.</p>
+      <div class="spinner" aria-hidden="true"></div>
+      <form method="dialog"><button class="btn">Cancel</button></form>
+    </section>
+    <section data-step="error" hidden>
+      <h2 id="error-title"></h2>
+      <div class="actions">
+        <button class="btn primary" id="error-start-btn" type="button">Start a game</button>
+        <button class="btn" id="error-join-btn" type="button">Join a game</button>
+        <button class="btn" id="error-solo-btn" type="button">Play on my own</button>
+      </div>
+    </section>
+    <section data-step="room" hidden>
+      <h2 id="in-room-title"></h2>
+      <p id="in-room-name" class="muted"></p>
+      <div class="actions">
+        <button class="btn" id="room-rename-btn" type="button">Change name</button>
+        <form method="dialog"><button class="btn primary">Back to the game</button></form>
+      </div>
+    </section>
+  </dialog>
+
+  <!-- Lives here, not in collab-ui.js, so it works when that module can't load
+       (offline with nothing cached). -->
+  <dialog id="collab-offline" class="sheet">
+    <h2>Playing together needs the internet</h2>
+    <p>You can still play on your own.</p>
+    <form method="dialog"><button class="btn primary">Play on my own</button></form>
   </dialog>
 
   <script type="module" src="js/app.js"></script>
