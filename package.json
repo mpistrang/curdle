@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "npx --yes serve public -l 5173",
-    "test": "node --test",
+    "test": "node --test \"test/*.test.js\"",
+    "test:server": "npm test --prefix server",
     "words": "node scripts/build-words.mjs",
     "images": "sh scripts/images.sh"
   }

@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createRoom, cleanName, join, setConnected, leave, rename,
+  type, guess, pass, takeTurn, newWord, publicView,
+} from '../room.js';
+
+const valid = new Set(['lemon', 'crane', 'melon']);
+
+// A room with two connected players: a (seat 0, holds the turn) and b (seat 1).
+function twoPlayers() {
+  const r = createRoom('FROG', 'lemon', 0);
+  join(r, 'a', 'Kid');
+  join(r, 'b', 'Grandma');
+  return r;
+}
+
+test('creator takes seat 0 and the first turn', () => {
+  const r = createRoom('FROG', 'lemon', 0);
+  assert.deepEqual(join(r, 'a', 'Kid'), { seat: 0 });
+  assert.equal(r.turn, 0);
+});
+
+test('same playerId rejoins the same seat and keeps the turn', () => {
+  const r = twoPlayers();
+  setConnected(r, 0, false);
+  assert.deepEqual(join(r, 'a', 'Kid'), { seat: 0 });
+  assert.equal(r.turn, 0);
+  assert.equal(r.seats[0].connected, true);
+});
+
+test('rejoining updates the name', () => {
+  const r = twoPlayers();
+  join(r, 'a', 'Big Kid');
+  assert.equal(r.seats[0].name, 'Big Kid');
+});
+
+test('third player is refused while both are connected', () => {
+  const r = twoPlayers();
+  assert.deepEqual(join(r, 'c', 'X'), { error: 'full' });
+});
+
+test('newcomer takes a disconnected seat', () => {
+  const r = twoPlayers();
+  setConnected(r, 1, false);
+  assert.deepEqual(join(r, 'c', 'Grandpa'), { seat: 1 });
+  assert.equal(r.seats[1].playerId, 'c');
+  assert.equal(r.seats[1].connected, true);
+});
+
+test('only the turn holder can type and guess', () => {
+  const r = twoPlayers();
+  assert.equal(type(r, 1, 'cr'), 'not-your-turn');
+  assert.equal(guess(r, 1, 'crane', valid), 'not-your-turn');
+  assert.equal(type(r, 0, 'cr'), null);
+  assert.equal(r.current, 'cr');
+});
+
+test('guess is scored, clears current, and can win', () => {
+  const r = twoPlayers();
+  type(r, 0, 'lem');
+  assert.equal(guess(r, 0, 'lemon', valid), null);
+  assert.deepEqual(r.guesses, ['lemon']);
+  assert.equal(r.scores[0].length, 5);
+  assert.ok(r.over && r.won);
+  assert.equal(r.current, '');
+});
+
+test('rejects short and unknown words', () => {
+  const r = twoPlayers();
+  assert.equal(guess(r, 0, 'lem', valid), 'too-short');
+  assert.equal(guess(r, 0, 'zzzzz', valid), 'not-a-word');
+  assert.deepEqual(r.guesses, []);
+});
+
+test('six misses ends the game lost', () => {
+  const r = twoPlayers();
+  for (let i = 0; i < 6; i++) assert.equal(guess(r, 0, 'crane', valid), null);
+  assert.ok(r.over);
+  assert.ok(!r.won);
+  assert.equal(guess(r, 0, 'crane', valid), 'game-over');
+  assert.equal(type(r, 0, 'a'), 'game-over');
+});
+
+test('pass moves the turn and clears current', () => {
+  const r = twoPlayers();
+  type(r, 0, 'me');
+  assert.equal(pass(r, 0), null);
+  assert.equal(r.turn, 1);
+  assert.equal(r.current, '');
+  assert.equal(pass(r, 0), 'not-your-turn');
+});
+
+test('pass with no one else is refused', () => {
+  const r = createRoom('FROG', 'lemon', 0);
+  join(r, 'a', 'Kid');
+  assert.equal(pass(r, 0), 'no-one-to-pass-to');
+});
+
+test('take turn only when the holder is away', () => {
+  const r = twoPlayers();
+  assert.equal(takeTurn(r, 1), 'holder-is-here');
+  setConnected(r, 0, false);
+  assert.equal(takeTurn(r, 1), null);
+  assert.equal(r.turn, 1);
+});
+
+test('leaving hands the turn over', () => {
+  const r = twoPlayers();
+  leave(r, 0);
+  assert.equal(r.turn, 1);
+  assert.equal(r.seats[0], null);
+});
+
+test('leaving as the last player leaves no turn, and the next joiner gets it', () => {
+  const r = createRoom('FROG', 'lemon', 0);
+  join(r, 'a', 'Kid');
+  leave(r, 0);
+  assert.equal(r.turn, null);
+  assert.deepEqual(join(r, 'b', 'Grandma'), { seat: 0 });
+  assert.equal(r.turn, 0);
+});
+
+test('publicView hides the answer until over and has no player ids', () => {
+  const r = twoPlayers();
+  const view = publicView(r);
+  assert.equal(view.answer, null);
+  assert.ok(!JSON.stringify(view).includes('"a"'));
+  assert.ok(!JSON.stringify(view).includes('playerId'));
+  guess(r, 0, 'lemon', valid);
+  assert.equal(publicView(r).answer, 'lemon');
+});
+
+test('newWord only after the game is over, keeps the turn', () => {
+  const r = twoPlayers();
+  assert.equal(newWord(r, 0, 'melon'), 'not-over');
+  guess(r, 0, 'lemon', valid);
+  assert.equal(newWord(r, 0, 'melon'), null);
+  assert.deepEqual(r.guesses, []);
+  assert.deepEqual(r.scores, []);
+  assert.ok(!r.over && !r.won);
+  assert.equal(r.answer, 'melon');
+  assert.equal(r.turn, 0);
+});
+
+test('cleanName trims, caps at 16, rejects empty', () => {
+  assert.equal(cleanName('  Grandma   Jo '), 'Grandma Jo');
+  assert.equal(cleanName('x'.repeat(30)).length, 16);
+  assert.equal(cleanName('   '), null);
+  assert.equal(cleanName(42), null);
+});
+
+test('rename validates and updates the name', () => {
+  const r = twoPlayers();
+  assert.equal(rename(r, 0, '  Zed '), null);
+  assert.equal(r.seats[0].name, 'Zed');
+  assert.equal(rename(r, 0, '  '), 'bad-name');
+});
+
+test('type rejects non-letters and over-length', () => {
+  const r = twoPlayers();
+  assert.equal(type(r, 0, 'ab1'), 'bad-input');
+  assert.equal(type(r, 0, 'abcdef'), 'bad-input');
+  assert.equal(type(r, 0, 'ABC'), 'bad-input');
+});
