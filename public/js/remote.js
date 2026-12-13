@@ -3,8 +3,9 @@
 
 /**
  * @param local  What the board shows now: { guesses: string[], scores: string[][],
- *               over: boolean, turn: number|null } where `turn` is the last
- *               view's turn (null before the first view).
+ *               over: boolean, turn: number|null, pendingKeys: number } where
+ *               `turn` is the last view's turn (null before the first view) and
+ *               `pendingKeys` counts free-mode keys sent but not yet acked.
  * @param view   The server's public view.
  * @param mySeat This player's seat, or null when not seated.
  * @returns {{
@@ -37,8 +38,18 @@ export function planRemoteUpdate(local, view, mySeat) {
   // late, and taking them would drop letters typed since (Review Focus 1).
   // Take the server's letters when anything else moved, though: a new row
   // (their guess went in), a new word, or the turn only just became theirs.
-  const myTurn = mySeat !== null && view.turn === mySeat;
-  const keepLocal = myTurn && local.turn === mySeat && !reset && reveal.length === 0;
+  // Free for all: anyone types, so turns don't matter. Keep our own letters
+  // only while some of our keys are still unanswered (their echoes are on the
+  // way); once none are, the server's row is the truth and may hold the other
+  // player's letters too.
+  const moved = reset || reveal.length > 0;
+  let keepLocal;
+  if (view.mode === 'free') {
+    keepLocal = local.pendingKeys > 0 && !moved;
+  } else {
+    const myTurn = mySeat !== null && view.turn === mySeat;
+    keepLocal = myTurn && local.turn === mySeat && !moved;
+  }
 
   const wasOver = local.over && !reset;
   return {

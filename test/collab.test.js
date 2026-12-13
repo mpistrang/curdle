@@ -375,3 +375,84 @@ test('no pause outside a room', async () => {
   assert.ok(!log.statuses.includes('paused'));
   collab.disconnect();
 });
+
+test('key sends one letter with an ack and resolves the ack', async () => {
+  const { socket, collab } = setup((event) => (event === 'key' ? { ok: true } : okAck()));
+  socket.up();
+  await collab.create('Kid');
+  socket.sent.length = 0;
+  assert.deepEqual(await collab.key('c'), { ok: true });
+  assert.deepEqual(socket.sent, [{ event: 'key', payload: { k: 'c' } }]);
+  collab.disconnect();
+});
+
+test('key without an answer resolves { error: timeout }', async () => {
+  const { socket, collab } = setup((event) => (event === 'key' ? undefined : okAck()));
+  socket.up();
+  await collab.create('Kid');
+  assert.deepEqual(await collab.key('Backspace'), { error: 'timeout' });
+  collab.disconnect();
+});
+
+test('setMode sends mode, and pass sends the chosen seat', async () => {
+  const { socket, collab } = setup((event) => (event === 'mode' || event === 'pass' ? { ok: true } : okAck()));
+  socket.up();
+  await collab.create('Kid');
+  socket.sent.length = 0;
+  assert.deepEqual(await collab.setMode('free'), { ok: true });
+  await collab.pass(2);
+  await collab.pass();
+  assert.deepEqual(socket.sent, [
+    { event: 'mode', payload: { mode: 'free' } },
+    { event: 'pass', payload: { to: 2 } },
+    { event: 'pass', payload: { to: undefined } },
+  ]);
+  collab.disconnect();
+});
+
+const restoreEvent = () => Object.assign(new Event('pageshow'), { persisted: true });
+
+test('pagehide hangs up at once but keeps the room; a bfcache restore rejoins', async () => {
+  const { socket, log, collab } = setup(() => okAck());
+  socket.up();
+  await collab.create('Kid');
+  win.dispatchEvent(new Event('pagehide'));
+  assert.equal(socket.connected, false);
+  assert.equal(collab.code, 'MINT');
+  pings.length = 0;
+  mock.timers.tick(600000);
+  assert.equal(pings.length, 0, 'keepalive stopped after pagehide');
+  win.dispatchEvent(new Event('pageshow')); // not from the cache: nothing to do
+  assert.equal(socket.connected, false);
+  socket.sent.length = 0;
+  win.dispatchEvent(restoreEvent());
+  await flush();
+  assert.equal(socket.connected, true);
+  assert.ok(socket.sent.some((m) => m.event === 'join' && m.payload.code === 'MINT'));
+  assert.equal(log.statuses.at(-1), 'connected');
+  collab.disconnect();
+});
+
+test('pagehide cancels a pending hidden-pause timer', async () => {
+  const { socket, collab, doc } = setup(() => okAck());
+  socket.up();
+  await collab.create('Kid');
+  doc.show('hidden');
+  win.dispatchEvent(new Event('pagehide'));
+  win.dispatchEvent(restoreEvent());
+  await flush();
+  mock.timers.tick(5 * 60000); // the old hidden timer must not pause the restored page
+  assert.equal(socket.connected, true);
+  collab.disconnect();
+});
+
+test('disconnect removes the pagehide and pageshow listeners', async () => {
+  const { socket, collab } = setup(() => okAck());
+  socket.up();
+  await collab.create('Kid');
+  collab.disconnect();
+  win.dispatchEvent(restoreEvent());
+  await flush();
+  assert.equal(socket.connected, false);
+  assert.equal(socket.connects, undefined);
+});

@@ -151,3 +151,36 @@ test('does not mutate its inputs', () => {
   planRemoteUpdate(local, v, 0);
   assert.equal(JSON.stringify([local, v]), before);
 });
+
+// ---------- Free for all ----------
+
+test('free mode: no keys in flight takes the server row, even on my turn', () => {
+  const local = { guesses: [], scores: [], over: false, turn: 0, pendingKeys: 0 };
+  const plan = planRemoteUpdate(local, view({ mode: 'free', turn: 0, current: 'crx' }), 0);
+  assert.equal(plan.current, 'crx');
+});
+
+test('free mode: my keys in flight keep my local letters, turn or not', () => {
+  const local = { guesses: [], scores: [], over: false, turn: 1, pendingKeys: 2 };
+  const plan = planRemoteUpdate(local, view({ mode: 'free', turn: 1, current: 'c' }), 0);
+  assert.equal(plan.current, null);
+});
+
+test('free mode: a reveal takes the server row even with keys in flight', () => {
+  const local = { guesses: [], scores: [], over: false, turn: 0, pendingKeys: 1 };
+  const v = view({ mode: 'free', guesses: ['crane'], scores: [S('aaaaa')], current: 'x' });
+  assert.equal(planRemoteUpdate(local, v, 0).current, 'x');
+});
+
+test('free mode: a reset takes the server row even with keys in flight', () => {
+  const local = { guesses: ['crane'], scores: [S('aaaaa')], over: true, turn: 0, pendingKeys: 1 };
+  const plan = planRemoteUpdate(local, view({ mode: 'free', current: '' }), 0);
+  assert.equal(plan.reset, true);
+  assert.equal(plan.current, '');
+});
+
+test('turns mode ignores pendingKeys; a view without mode is turns', () => {
+  const local = { guesses: [], scores: [], over: false, turn: 0, pendingKeys: 3 };
+  assert.equal(planRemoteUpdate(local, view({ turn: 0, current: 'cr' }), 1).current, 'cr');
+  assert.equal(planRemoteUpdate(local, view({ mode: 'turns', turn: 0, current: 'cr' }), 0).current, null);
+});

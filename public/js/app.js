@@ -272,12 +272,13 @@ function startOver() {
 const GUESS_ERRORS = { 'too-short': 'Not enough letters', 'not-a-word': 'Not in the word list' };
 const WAIT_TOAST_GAP = 2000;
 
-// null in solo. In collab: { sender, mySeat, turn, pending, guessing, waitToastAt, synced }.
+// null in solo. In collab: the object built in enterRemote.
 let remote = null;
 
 /**
  * Switch input and drawing over to a server-owned game.
- * @param sender  { status, type(current), guess(word) -> Promise<ack>, newWord() }:
+ * @param sender  { status, type(current), key(k) -> Promise<ack>,
+ *                guess(word) -> Promise<ack>, newWord() }:
  *                the collab connection, or anything shaped like it. Keys only
  *                go through while `status` is 'connected'.
  * @param mySeat  () => this player's seat (it can change on a rejoin).
@@ -291,6 +292,9 @@ export function enterRemote(sender, mySeat) {
     guessing: false,  // a guess is on its way to the server
     waitToastAt: 0,
     synced: false,    // false until the first view is drawn
+    latest: null,     // newest view received, applied or not (its `mode` rules input)
+    pendingKeys: 0,   // free mode: keys sent and not yet acked
+    keysSettled: [],  // free mode: resolvers waiting for pendingKeys to reach 0
   };
   $('result').close();
   clearRemoteBoard();
@@ -312,13 +316,17 @@ function clearRemoteBoard() {
 /** Draw a server view. Safe to call with every `state` event. */
 export function applyRemoteState(view) {
   if (!remote) return;
+  remote.latest = view;
   // Mid-flip: keep only the newest view and draw it once the flip ends (Review Focus 2).
   if (busy) {
     remote.pending = view;
     return;
   }
   const plan = planRemoteUpdate(
-    { guesses: state.guesses, scores: state.scores, over: state.over, turn: remote.turn },
+    {
+      guesses: state.guesses, scores: state.scores, over: state.over,
+      turn: remote.turn, pendingKeys: remote.pendingKeys,
+    },
     view,
     remote.mySeat(),
   );
@@ -378,6 +386,7 @@ function remoteKey(key) {
   // player. While paused, collab.js has already seen this key and is resuming.
   if (remote.sender.status !== 'connected') return;
   if (state.over || remote.guessing) return;
+  if (remote.latest?.mode === 'free') return freeKey(key);
   if (remote.turn !== remote.mySeat()) {
     const now = Date.now();
     if (now - remote.waitToastAt >= WAIT_TOAST_GAP) {
@@ -396,6 +405,38 @@ async function remoteGuess() {
   const ack = await r.sender.guess(state.current);
   r.guessing = false;
   if (remote !== r || !ack?.error) return; // success: the state broadcast draws it
+  if (!state.over) reject(GUESS_ERRORS[ack.error] ?? 'That guess didn’t go through. Try again.');
+}
+
+// ---------- free for all ----------
+// Everyone edits the same row. Each key shows here at once and goes to the
+// server, which combines everyone's keys in arrival order. While any of our
+// keys are unanswered we keep our own letters (planRemoteUpdate); once the
+// last one is acked we redraw from the newest view, which by then includes
+// our keys and anyone else's, so every screen converges on the server's row.
+
+function freeKey(key) {
+  if (key === 'Enter') return freeGuess();
+  if (!editCurrent(key)) return;
+  const r = remote;
+  r.pendingKeys++;
+  r.sender.key(key).then(() => {
+    // Success or error alike: this key is no longer in flight.
+    r.pendingKeys--;
+    if (r.pendingKeys > 0) return;
+    for (const settle of r.keysSettled.splice(0)) settle();
+    if (remote === r && r.latest) applyRemoteState(r.latest);
+  });
+}
+
+// The server guesses its own row, so wait until it has all our keys first.
+async function freeGuess() {
+  const r = remote;
+  r.guessing = true; // keys typed meanwhile wouldn't make it into this guess
+  if (r.pendingKeys > 0) await new Promise((resolve) => r.keysSettled.push(resolve));
+  const ack = remote === r ? await r.sender.guess('') : null;
+  r.guessing = false;
+  if (remote !== r || !ack?.error) return;
   if (!state.over) reject(GUESS_ERRORS[ack.error] ?? 'That guess didn’t go through. Try again.');
 }
 
