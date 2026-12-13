@@ -51,3 +51,28 @@ mode beyond the room (rooms are in memory anyway).
 
 Rejected: last-write-wins full row (a kid's letters silently vanish); a typing
 lock (adds UI and waiting, not what the user asked for).
+
+## Additions (user, same day)
+
+- **Up to 4 players per room** (user: "4 is the max"). A fifth sees "This game
+  is full." Seats fill in order; a newcomer may take an away player's seat as
+  before.
+- **Passing with more than two** (user: "if there is 2 people auto pass, if
+  there are more, then make it a button for who to pass to"):
+  - Exactly two players here (connected): after an accepted guess the turn
+    passes automatically to the other, as before.
+  - Three or four here: no auto-pass. The turn holder sees one button per other
+    player who is here ("Pass to Gran", "Pass to Grandpa") and chooses.
+  - Away players are never passed to. Nobody else here → the turn stays.
+- **Take the turn any time** (user asked for a "take back" button): in Take
+  turns, whenever it isn't your turn, "Take the turn" is shown and works even
+  if the holder is here. Not shown in Free for all.
+- **Make leaving visible and quick** (user bug report: the first player's page
+  barely changed when the other closed their browser — measured ~10-12 s on
+  desktop, only a grey dot, and "Pass to Gran" still offered):
+  - Notes: "<name> joined", "<name> left", "<name> is back".
+  - Never offer or auto-pass to an away player.
+  - Closing the tab/page hangs up at once (`pagehide`), instead of waiting for
+    the server's check-in.
+  - Server checks in more often (Socket.IO `pingInterval` 10 s, `pingTimeout`
+    10 s) so a phone that drops silently is noticed in about 10-20 s.
