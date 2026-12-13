@@ -1,4 +1,5 @@
-# Render Blueprint: deploys Curdle as a free static site served from Render's CDN.
+# Render Blueprint: Curdle as a free static site (Render's CDN) plus a free Node
+# web service (curdle-collab) that runs the "Play together" rooms.
 # There is no build step (plain HTML/CSS/JS), but Render requires a buildCommand
 # for non-Docker services, so this one just prints a message.
 services:
@@ -15,7 +16,7 @@ services:
       # attribute, it will be blocked: move it into a file instead.
       - path: /*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        value: "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://curdle-collab.onrender.com wss://curdle-collab.onrender.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
@@ -25,3 +26,23 @@ services:
       - path: /*
         name: Permissions-Policy
         value: "camera=(), microphone=(), geolocation=()"
+
+  # Collab server: Socket.IO rooms for "Play together". Free tier sleeps after
+  # 15 min idle (cold start ~1 min). See README "Play together".
+  - type: web
+    name: curdle-collab
+    runtime: node
+    plan: free
+    buildCommand: npm ci --prefix server
+    startCommand: node server/index.js
+    healthCheckPath: /api/ping
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ALLOWED_ORIGINS
+        value: https://curdle.onrender.com
+      # Rooms expire this many seconds after the last move (7 days).
+      - key: ROOM_TTL_SECONDS
+        value: "604800"
+      - key: REDIS_URL
+        sync: false   # set in the dashboard: see README

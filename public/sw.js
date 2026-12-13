@@ -6,7 +6,7 @@
 // you've only opened the app once.
 //
 // If you add a file the game needs offline, add it to PRECACHE and bump VERSION.
-const VERSION = 'curdle-v2';
+const VERSION = 'curdle-v3';
 const PRECACHE = [
   '/',
   '/index.html',

@@ -19,7 +19,8 @@ To try it on a phone on the same Wi-Fi, open `http://<your-mac's-ip>:5199`.
 ## Tests
 
 ```sh
-npm test    # node --test: scoring rules, stats, word lists
+npm test              # node --test: scoring rules, stats, word lists, client modules
+npm run test:server   # the collab server (needs: npm install --prefix server)
 ```
 
 ## Layout
@@ -29,6 +30,13 @@ npm test    # node --test: scoring rules, stats, word lists
 | `public/` | Everything that gets deployed |
 | `public/js/game.js` | Pure game rules (scoring, stats, share text), tested |
 | `public/js/app.js` | UI: board, keyboard, glass-of-milk scene, dialogs |
+| `public/js/collab.js` | Collab connection (Socket.IO client): create/join/rejoin rooms |
+| `public/js/collab-ui.js` | "Play together" sheet and in-room bar |
+| `public/js/remote.js` | Renders games whose state the server owns |
+| `public/js/identity.js` | Anonymous per-browser player id and name |
+| `public/js/config.js` | Which collab server URL to use (local, LAN or hosted) |
+| `public/js/vendor/` | Vendored Socket.IO client: `npm run vendor` |
+| `server/` | Collab server (Node, Express, Socket.IO, Redis store) and its tests |
 | `public/js/words.js` | Generated word lists. Do not edit by hand |
 | `scripts/answers.txt` | Hand-picked answer words (common words only) |
 | `scripts/build-words.mjs` | Rebuilds `words.js`: `npm run words` |
@@ -36,7 +44,7 @@ npm test    # node --test: scoring rules, stats, word lists
 | `public/manifest.webmanifest` | App name, icons and colours for installing to a home screen |
 | `public/fonts/` | Fredoka (SIL Open Font License), self-hosted so offline works |
 | `scripts/og-image.html` | Source for the link-preview image and app icons: `npm run images` |
-| `render.yaml` | Render Blueprint for a static site, including security headers |
+| `render.yaml` | Render Blueprint: the static site (with security headers) and the collab server |
 
 ### Word lists
 
@@ -55,6 +63,64 @@ committed, so deploying does not.
 Stats are stored in the browser (`localStorage`). Refreshing mid-game gives a new
 word and is not counted as a loss.
 
+## Play together
+
+Two people can play the same word from different devices. Solo play is
+unchanged and stays fully offline; "Play together" needs the collab server.
+
+Two Render services: the static site (`curdle`) and a small Node web service
+(`curdle-collab`, in `server/`) that owns each room's game over Socket.IO and
+keeps room state in Redis (Render Key Value).
+
+### Run it locally
+
+```sh
+npm install --prefix server
+npm start --prefix server      # collab server on http://localhost:3001
+python3 -m http.server 5199 --directory public
+```
+
+- Serve the site from a default allowed origin (`localhost:5173`,
+  `localhost:5199` or `127.0.0.1:5199`), or set `ALLOWED_ORIGINS` to match
+  (e.g. a phone on the LAN: `ALLOWED_ORIGINS=http://192.168.1.20:5199`).
+- `public/js/config.js` points `localhost`, `127.0.0.1` and LAN hosts at port
+  3001 on the same machine; any other host uses the hosted server.
+- Without `REDIS_URL` the server keeps rooms in memory (lost on restart).
+- After upgrading Socket.IO in `server/`, run `npm run vendor` to refresh the
+  copy in `public/js/vendor/`.
+
+### Server environment variables
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `PORT` | `3001` | Port to listen on (Render sets this) |
+| `ALLOWED_ORIGINS` | the three local origins above | Comma-separated origins allowed to connect. Production: `https://curdle.onrender.com` |
+| `REDIS_URL` | unset (in-memory) | Redis/Key Value connection URL. Set in the Render dashboard, never in git |
+| `ROOM_TTL_SECONDS` | `604800` (7 days) | A room expires this long after its last move |
+
+### Deploying on Render
+
+1. Create the Blueprint from `render.yaml`; it makes both services.
+2. Give `curdle-collab` a `REDIS_URL` in the dashboard (Environment). Either:
+   - **Reuse an existing free Key Value.** Render allows one free instance per
+     workspace, and the castle-builder project probably already has it.
+     Curdle keeps its data apart under the `curdle:` key prefix.
+   - **Create a new Key Value** (free plan) if the workspace has none.
+
+   Try the instance's *internal* URL first. Whether a free web service can
+   reach it is unconfirmed; if the server can't connect, use the *external*
+   URL and allow-list the service's IP per Render's guidance.
+3. If the service name or URL differs from `curdle-collab.onrender.com`, update
+   `HOSTED_URL` in `public/js/config.js` and `connect-src` in `render.yaml`.
+
+### Free-tier caveats
+
+- The web service sleeps after 15 minutes idle; the first request afterwards
+  is a cold start of about a minute. The UI shows an offline fallback meanwhile.
+- Free web services get 750 instance hours a month, shared across the workspace.
+- Free Key Value keeps data in memory and can lose it on restart, so a room
+  (and its game) may vanish. That is acceptable: players just start a new room.
+
 ## Install as an app
 
 Curdle is a PWA, so it can live on a home screen and play offline.
@@ -71,4 +137,5 @@ file the game needs offline, list it in `PRECACHE` in `public/sw.js` and bump
 
 1. Push this folder to a GitHub repo.
 2. In Render: **New → Blueprint**, pick the repo. `render.yaml` sets up a
-   static site publishing `public/`.
+   static site publishing `public/` and the `curdle-collab` server. See
+   "Play together" for the `REDIS_URL` step.
