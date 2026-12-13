@@ -39,21 +39,34 @@ function fakeSocket(reply) {
     },
     emit(event, payload) { sent.push({ event, payload }); },
     volatile: { emit(event, payload) { sent.push({ event, payload }); } },
-    disconnect() { socket.connected = false; },
+    // Like Socket.IO: our own disconnect() still fires 'disconnect'.
+    disconnect() { if (socket.connected) socket.down(); },
+    connect() { socket.connects = (socket.connects ?? 0) + 1; socket.up(); },
     up() { socket.connected = true; socket.fire('connect'); },
     down() { socket.connected = false; socket.fire('disconnect'); },
   };
   return socket;
 }
 
-function setup(reply) {
+// Stand-in for `document`: visibility plus somewhere to fire input events.
+function fakeDoc() {
+  const doc = new EventTarget();
+  doc.visibilityState = 'visible';
+  doc.show = (state) => {
+    doc.visibilityState = state;
+    doc.dispatchEvent(new Event('visibilitychange'));
+  };
+  return doc;
+}
+
+function setup(reply, doc = fakeDoc()) {
   const socket = fakeSocket(reply);
   const log = { states: [], statuses: [], errors: [] };
   const collab = connect(
     { onState: (v) => log.states.push(v), onStatus: (s) => log.statuses.push(s), onError: (e) => log.errors.push(e) },
-    { io: () => socket },
+    { io: () => socket, doc },
   );
-  return { socket, log, collab };
+  return { socket, log, collab, doc };
 }
 
 const view = { seats: [{ name: 'Kid' }, null] };
@@ -224,5 +237,141 @@ test('status: waking after 2 s, connected, reconnecting, and offline wins', asyn
   nav.onLine = true;
   win.dispatchEvent(new Event('online'));
   assert.equal(log.statuses.at(-1), 'connected');
+  collab.disconnect();
+});
+
+test('rejoin gives up after 5 failures while connected: room cleared, error timeout', async () => {
+  let flaky = false;
+  const { socket, log, collab } = setup((event) => (event === 'join' && flaky ? undefined : okAck()));
+  socket.up();
+  await collab.create('Kid');
+  flaky = true;
+  socket.sent.length = 0;
+  socket.down();
+  socket.up();
+  await flush();
+  for (let i = 0; i < 4; i++) {
+    assert.deepEqual(log.errors, []);
+    mock.timers.tick(3000);
+    await flush();
+  }
+  assert.equal(socket.sent.filter((m) => m.event === 'join').length, 5);
+  assert.deepEqual(log.errors, ['timeout']);
+  assert.equal(collab.code, null);
+  // No endless loop: nothing more is sent, and the keepalive has stopped.
+  mock.timers.tick(600000);
+  await flush();
+  assert.equal(socket.sent.filter((m) => m.event === 'join').length, 5);
+  assert.equal(pings.length, 0);
+  collab.disconnect();
+});
+
+test('a successful rejoin resets the failure count', async () => {
+  let failures = 0;
+  const { socket, log, collab } = setup((event) => {
+    if (event === 'join' && failures > 0) { failures--; return undefined; }
+    return okAck();
+  });
+  socket.up();
+  await collab.create('Kid');
+  for (let round = 0; round < 2; round++) {
+    failures = 4;
+    socket.down();
+    socket.up();
+    await flush();
+    for (let i = 0; i < 4; i++) { mock.timers.tick(3000); await flush(); }
+  }
+  assert.deepEqual(log.errors, []);
+  assert.equal(collab.code, 'MINT');
+  assert.equal(log.states.length, 2);
+  collab.disconnect();
+});
+
+test('status stays reconnecting until the rejoin is answered, so keys wait', async () => {
+  let flaky = false;
+  const { socket, log, collab } = setup((event) => (event === 'join' && flaky ? undefined : okAck()));
+  socket.up();
+  await collab.create('Kid');
+  assert.equal(collab.status, 'connected');
+  flaky = true;
+  socket.down();
+  socket.up();
+  await flush();
+  assert.equal(collab.status, 'reconnecting');
+  flaky = false;
+  mock.timers.tick(3000);
+  await flush();
+  assert.equal(collab.status, 'connected');
+  assert.deepEqual(log.statuses.slice(-2), ['reconnecting', 'connected']);
+  collab.disconnect();
+});
+
+test('pause after 5 minutes hidden; showing the tab again rejoins', async () => {
+  const { socket, log, collab, doc } = setup(() => okAck());
+  socket.up();
+  await collab.create('Kid');
+  doc.show('hidden');
+  mock.timers.tick(299999);
+  assert.equal(socket.connected, true);
+  mock.timers.tick(1);
+  assert.equal(socket.connected, false);
+  assert.equal(log.statuses.at(-1), 'paused');
+  assert.equal(collab.code, 'MINT'); // the room is kept for the rejoin
+  pings.length = 0; // the keepalive's own 5-minute tick landed on the same instant
+  mock.timers.tick(600000);
+  assert.equal(pings.length, 0, 'keepalive stopped while paused');
+  socket.sent.length = 0;
+  doc.show('visible');
+  await flush();
+  assert.equal(socket.connects, 1);
+  const join = socket.sent.find((m) => m.event === 'join');
+  assert.deepEqual(join.payload, { code: 'MINT', playerId: join.payload.playerId, name: 'Kid' });
+  assert.equal(log.statuses.at(-1), 'connected');
+  mock.timers.tick(300000);
+  assert.equal(pings.length, 1, 'keepalive back after resuming');
+  collab.disconnect();
+});
+
+test('hidden for less than 5 minutes does not pause', async () => {
+  const { socket, collab, doc } = setup(() => okAck());
+  socket.up();
+  await collab.create('Kid');
+  doc.show('hidden');
+  mock.timers.tick(200000);
+  doc.show('visible');
+  mock.timers.tick(200000);
+  assert.equal(socket.connected, true);
+  collab.disconnect();
+});
+
+test('pause after 30 idle minutes while visible; a key resumes', async () => {
+  const { socket, log, collab, doc } = setup(() => okAck());
+  socket.up();
+  await collab.create('Kid');
+  mock.timers.tick(20 * 60000);
+  doc.dispatchEvent(new Event('pointerdown')); // local input restarts the clock
+  mock.timers.tick(20 * 60000);
+  socket.fire('state', view); // so does the other player moving
+  mock.timers.tick(29 * 60000);
+  assert.equal(socket.connected, true);
+  mock.timers.tick(60000);
+  assert.equal(socket.connected, false);
+  assert.equal(log.statuses.at(-1), 'paused');
+  doc.dispatchEvent(new Event('keydown'));
+  await flush();
+  assert.equal(socket.connected, true);
+  assert.equal(log.statuses.at(-1), 'connected');
+  assert.ok(socket.sent.some((m) => m.event === 'join'));
+  collab.disconnect();
+  assert.equal(collab.status, 'closed'); // a hung-up connection never reads as connected
+});
+
+test('no pause outside a room', async () => {
+  const { socket, log, collab, doc } = setup(() => okAck());
+  socket.up();
+  doc.show('hidden');
+  mock.timers.tick(60 * 60000);
+  assert.equal(socket.connected, true);
+  assert.ok(!log.statuses.includes('paused'));
   collab.disconnect();
 });

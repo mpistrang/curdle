@@ -277,8 +277,9 @@ let remote = null;
 
 /**
  * Switch input and drawing over to a server-owned game.
- * @param sender  { type(current), guess(word) -> Promise<ack>, newWord() }:
- *                the collab connection, or anything shaped like it.
+ * @param sender  { status, type(current), guess(word) -> Promise<ack>, newWord() }:
+ *                the collab connection, or anything shaped like it. Keys only
+ *                go through while `status` is 'connected'.
  * @param mySeat  () => this player's seat (it can change on a rejoin).
  */
 export function enterRemote(sender, mySeat) {
@@ -317,7 +318,7 @@ export function applyRemoteState(view) {
     return;
   }
   const plan = planRemoteUpdate(
-    { guesses: state.guesses, over: state.over, turn: remote.turn },
+    { guesses: state.guesses, scores: state.scores, over: state.over, turn: remote.turn },
     view,
     remote.mySeat(),
   );
@@ -373,6 +374,9 @@ function showRemoteCurrent(current) {
 }
 
 function remoteKey(key) {
+  // Not seated on a live connection: a letter would never reach the other
+  // player. While paused, collab.js has already seen this key and is resuming.
+  if (remote.sender.status !== 'connected') return;
   if (state.over || remote.guessing) return;
   if (remote.turn !== remote.mySeat()) {
     const now = Date.now();

@@ -150,6 +150,32 @@ test('cleanName trims, caps at 16, rejects empty', () => {
   assert.equal(cleanName(42), null);
 });
 
+test('cleanName strips control and format characters', () => {
+  assert.equal(cleanName('​‌‍﻿'), null); // zero-width only
+  assert.equal(cleanName('‮Ann‬ ⁦Jo⁩'), 'Ann Jo'); // bidi overrides/isolates
+  assert.equal(cleanName('Gran\tJo\n'), 'Gran Jo'); // whitespace controls still separate words
+  assert.equal(cleanName('Bo\u0000b'), 'Bob');
+  assert.equal(cleanName('\u200d\ufe0f\u0301'), null); // joiner, selector, mark: nothing visible
+});
+
+test('cleanName keeps combined emoji whole', () => {
+  const family = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}'; // 👨‍👩‍👧
+  const heart = '\u2764\ufe0f'; // ❤️ (variation selector)
+  const wave = '\u{1F44B}\u{1F3FD}'; // 👋🏽 (skin tone)
+  assert.equal(cleanName(`Gran ${family}`), `Gran ${family}`);
+  assert.equal(cleanName(`Jo ${heart} ${wave}`), `Jo ${heart} ${wave}`);
+  // A joiner that isn't between two emoji is still stripped.
+  assert.equal(cleanName('A\u200dnn\u200d'), 'Ann');
+});
+
+test('cleanName caps at 16 characters, never splitting an emoji', () => {
+  const family = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}';
+  const name = cleanName(`${'x'.repeat(15)}${family}${family}`);
+  assert.equal(name, `${'x'.repeat(15)}${family}`);
+  assert.equal(cleanName('\u{1F600}'.repeat(20)), '\u{1F600}'.repeat(16));
+  assert.equal(cleanName('\u00e9'.repeat(20)), '\u00e9'.repeat(16));
+});
+
 test('rename validates and updates the name', () => {
   const r = twoPlayers();
   assert.equal(rename(r, 0, '  Zed '), null);

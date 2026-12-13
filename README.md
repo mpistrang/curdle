@@ -32,12 +32,12 @@ npm run test:server   # the collab server (needs: npm install --prefix server)
 | `public/js/app.js` | UI: board, keyboard, glass-of-milk scene, dialogs |
 | `public/js/collab.js` | Collab connection (Socket.IO client): create/join/rejoin rooms |
 | `public/js/collab-ui.js` | "Play together" sheet and in-room bar |
-| `public/js/remote.js` | Renders games whose state the server owns |
+| `public/js/remote.js` | Plans how a server view changes the board (`app.js` draws it), tested |
 | `public/js/identity.js` | Anonymous per-browser player id and name |
 | `public/js/config.js` | Which collab server URL to use (local, LAN or hosted) |
+| `public/js/words.js` | Generated word lists. Do not edit by hand |
 | `public/js/vendor/` | Vendored Socket.IO client: `npm run vendor` |
 | `server/` | Collab server (Node, Express, Socket.IO, Redis store) and its tests |
-| `public/js/words.js` | Generated word lists. Do not edit by hand |
 | `scripts/answers.txt` | Hand-picked answer words (common words only) |
 | `scripts/build-words.mjs` | Rebuilds `words.js`: `npm run words` |
 | `public/sw.js` | Service worker: caches the game so the installed app works offline |
@@ -109,16 +109,27 @@ python3 -m http.server 5199 --directory public
 
    Try the instance's *internal* URL first. Whether a free web service can
    reach it is unconfirmed; if the server can't connect, use the *external*
-   URL and allow-list the service's IP per Render's guidance.
+   URL and allow-list the service's IP per Render's guidance. Internal URLs
+   only work within the same region: if reusing an existing Key Value, deploy
+   `curdle-collab` in that Key Value's region or use the external URL.
 3. If the service name or URL differs from `curdle-collab.onrender.com`, update
    `HOSTED_URL` in `public/js/config.js` and `connect-src` in `render.yaml`.
+4. Check that `ALLOWED_ORIGINS` (set in `render.yaml` to
+   `https://curdle.onrender.com`) is the static site's exact URL: scheme and
+   host, no trailing slash. The server refuses connections from any other
+   origin, so if the site's URL changes (rename, custom domain), change it
+   along with `HOSTED_URL` and `connect-src`.
 
 ### Free-tier caveats
 
 - The web service sleeps after 15 minutes idle; the first request afterwards
-  is a cold start of about a minute. The UI shows an offline fallback meanwhile.
+  is a cold start of about a minute. The UI shows "Waking up the game server…"
+  meanwhile.
+- So a forgotten open tab doesn't keep it awake, the page hangs up after
+  5 minutes hidden or 30 minutes with nothing happening, and shows "Paused —
+  tap to carry on". Any key or tap rejoins the same room.
 - Free web services get 750 instance hours a month, shared across the workspace.
-- Free Key Value keeps data in memory and can lose it on restart, so a room
+- Free Key Value keeps data in memory and loses it on restart, so a room
   (and its game) may vanish. That is acceptable: players just start a new room.
 
 ## Install as an app

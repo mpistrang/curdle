@@ -48,7 +48,13 @@ export function createCollabServer({ store, allowedOrigins, log = silentLog }) {
       const promise = store
         .get(code)
         .then((room) => {
-          if (room && !rooms.has(code)) rooms.set(code, room);
+          if (room && !rooms.has(code)) {
+            // No socket is in a freshly loaded room yet. A crash skips the
+            // disconnect handlers, so a stored `connected: true` would be stale
+            // and hide "Take the turn" from whoever comes back first.
+            for (const seat of room.seats) if (seat) seat.connected = false;
+            rooms.set(code, room);
+          }
           return rooms.get(code) ?? null;
         })
         .finally(() => loading.delete(code));
@@ -178,7 +184,11 @@ export function createCollabServer({ store, allowedOrigins, log = silentLog }) {
       const clean = rules.cleanName(name);
       if (!clean) return reply({ error: 'bad-name' });
       if (!validPlayerId(playerId)) return reply({ error: 'bad-player' });
-      if (socket.data.code) return reply({ error: 'already-in-room' });
+      // Re-joining the room this socket is already in is a retry whose first
+      // ack was lost (client timeout): answer it again rather than refusing,
+      // or the client's rejoin would loop on already-in-room.
+      const again = socket.data.code === code && socket.data.playerId === playerId;
+      if (socket.data.code && !again) return reply({ error: 'already-in-room' });
 
       const room = await loadRoom(code);
       if (socket.disconnected) return; // same ghost-seat guard as create

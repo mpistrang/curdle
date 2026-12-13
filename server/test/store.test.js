@@ -33,6 +33,18 @@ test('stored copy is independent of the original', async () => {
   assert.deepEqual((await store.get('ABCD')).guesses, []);
 });
 
+// Port 1 has nothing listening, so every Redis command fails.
+test('unreachable Redis: get rejects (not "no such room"); save and exists still swallow', async () => {
+  const store = createStore({ redisUrl: 'redis://127.0.0.1:1', log: quiet });
+  try {
+    await assert.rejects(store.get('ABCD'));
+    await store.save(createRoom('ABCD', 'crane', 1000));
+    assert.equal(await store.exists('ABCD'), false);
+  } finally {
+    await store.close();
+  }
+});
+
 test('warns once when REDIS_URL is not set', () => {
   const warnings = [];
   createStore({ log: { warn: (m) => warnings.push(m), error() {} } });

@@ -42,11 +42,14 @@ export function createStore({ redisUrl, ttlSeconds = DEFAULT_TTL_SECONDS, log = 
     };
   }
 
-  const redis = new Redis(redisUrl);
+  // Fail fast: by default ioredis holds a command through 20 reconnects,
+  // which can outlast the client's 15 s ack timeout.
+  const redis = new Redis(redisUrl, { maxRetriesPerRequest: 1 });
   // Without a listener ioredis would throw on connection errors.
   redis.on('error', (err) => log.error('redis error:', err.message));
 
   // Redis trouble must not crash a game in progress: log and fall back.
+  // Not for `get`, though: see below.
   const guarded = async (fallback, fn) => {
     try {
       return await fn();
@@ -57,11 +60,13 @@ export function createStore({ redisUrl, ttlSeconds = DEFAULT_TTL_SECONDS, log = 
   };
 
   return {
-    get: (code) =>
-      guarded(null, async () => {
-        const json = await redis.get(key(code));
-        return json === null ? null : JSON.parse(json);
-      }),
+    // Throws on Redis trouble rather than returning null: null means "no such
+    // room", which tells players a live game has ended. The server answers
+    // server-error instead, and the client retries.
+    async get(code) {
+      const json = await redis.get(key(code));
+      return json === null ? null : JSON.parse(json);
+    },
     save: (room) =>
       guarded(undefined, async () => {
         await redis.set(key(room.code), JSON.stringify(room), 'EX', ttlSeconds);

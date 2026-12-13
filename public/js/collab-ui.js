@@ -19,6 +19,8 @@ const MESSAGES = {
   full: 'This game is full.',
   'bad-name': 'Please type a name first.',
   timeout: "The game server didn't answer. Try again?",
+  // A request that timed out may still have seated our old connection.
+  'already-in-room': 'That got stuck. Try again?',
   'slow-down': 'Whoa, too fast! Wait a moment and try again.',
   'not-your-turn': "It's not your turn.",
   'holder-is-here': "They're still here, so it's still their turn.",
@@ -133,11 +135,26 @@ function whenConnected() {
 
 async function enter(request) {
   const mine = ++attempt;
+  try {
+    await tryEnter(request, mine);
+  } catch (err) {
+    // Whatever threw (storage, crypto, a bad view), never leave a spinner.
+    console.error(err);
+    if (mine !== attempt) return;
+    hangUp();
+    showError(null);
+  }
+}
+
+async function tryEnter(request, mine) {
   ensureConnection();
   showWait();
   const online = await whenConnected();
   if (mine !== attempt) return;
-  if (!online) return goOffline();
+  if (!online) {
+    hangUp();
+    return goOffline();
+  }
   const ack = await request(collab);
   if (mine !== attempt) {
     // The sheet was closed while we waited: don't leave a seat behind.
@@ -145,6 +162,12 @@ async function enter(request) {
     return;
   }
   if (!ack?.ok) {
+    // Still outside a room: hang up on every error. Only a seated player
+    // pauses, so an open socket here would keep the free server awake for as
+    // long as the sheet is forgotten; and a timed-out create/join may have
+    // seated this socket anyway, which would refuse the next try
+    // (already-in-room). The next attempt opens a fresh connection.
+    hangUp();
     if (ack?.error === 'bad-name') return askName(() => enter(request));
     return showError(ack?.error);
   }
@@ -194,10 +217,13 @@ function onState(next) {
   renderBar(next);
 }
 
-// A rejoin after a reconnect was refused: the room expired, or someone took
-// our seat. Say so kindly and offer a way forward; never leave a stuck screen.
-// The board stays as it was until they pick; picking (or closing) calls forgetRoom.
+// A rejoin after a reconnect was refused or gave up: the room expired, someone
+// took our seat, or the server stopped answering. Say so kindly and offer a way
+// forward; never leave a stuck screen. Hang up too, so whatever they pick starts
+// on a fresh socket the server holds nothing against. The board stays as it
+// was until they pick; picking (or closing) calls forgetRoom.
 function onError(code) {
+  hangUp();
   hideBar();
   showError(code, { canJoin: code !== 'room-gone' });
 }
@@ -242,7 +268,9 @@ function renderBar(next) {
   }));
 
   let text;
-  if (!live) text = 'Reconnecting…';
+  // Paused (hidden or idle a while): collab.js resumes on any key or tap.
+  if (status === 'paused') text = 'Paused — tap to carry on';
+  else if (!live) text = 'Reconnecting…';
   else if (!other) text = 'Waiting for someone to join…';
   else if (myTurn) text = 'Your turn!';
   else text = holder ? `${holder.name}'s turn` : '…';

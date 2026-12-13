@@ -5,7 +5,8 @@
 
 import { scoreGuess, MAX_GUESSES, WORD_LENGTH } from '../public/js/game.js';
 
-const NAME_MAX = 16;
+const NAME_MAX = 16; // user-perceived characters (graphemes), not UTF-16 units
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 export function createRoom(code, answer, now) {
   return {
@@ -22,11 +23,31 @@ export function createRoom(code, answer, now) {
   };
 }
 
-/** Trim, collapse whitespace, cap length. null when nothing is left. */
+/**
+ * Strip control/format characters, collapse whitespace, trim, cap at 16
+ * characters. null when nothing visible is left.
+ */
 export function cleanName(input) {
   if (typeof input !== 'string') return null;
-  const name = input.trim().replace(/\s+/g, ' ').slice(0, NAME_MAX).trim();
-  return name || null;
+  // Zero-width and bidi characters (Unicode category C) could make an
+  // invisible name or reorder the text around it on the other player's screen.
+  // Tabs and newlines are also category C, so turn whitespace into spaces first.
+  // The zero-width joiner is category C too but glues emoji like 👨‍👩‍👧
+  // together, so it stays, but only between two emoji. (Variation selectors
+  // such as U+FE0F are category M, so they were never stripped.)
+  const cleaned = input
+    .replace(/\s/g, ' ')
+    .replace(/[^\P{C}\u200d]/gu, '')
+    .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d|\u200d(?!\p{Extended_Pictographic})/gu, '')
+    .replace(/ +/g, ' ')
+    .trim();
+  // Cap by grapheme so an emoji (several code units) is never cut in half.
+  const name = Array.from(graphemes.segment(cleaned), (g) => g.segment)
+    .slice(0, NAME_MAX)
+    .join('')
+    .trim();
+  // Combining marks or variation selectors alone would still be invisible.
+  return /[\p{L}\p{N}\p{S}\p{P}]/u.test(name) ? name : null;
 }
 
 export function join(room, playerId, name) {

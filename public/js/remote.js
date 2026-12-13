@@ -2,9 +2,9 @@
 // the tricky cases are pinned by node tests; app.js does the drawing.
 
 /**
- * @param local  What the board shows now: { guesses: string[], over: boolean,
- *               turn: number|null } where `turn` is the last view's turn
- *               (null before the first view).
+ * @param local  What the board shows now: { guesses: string[], scores: string[][],
+ *               over: boolean, turn: number|null } where `turn` is the last
+ *               view's turn (null before the first view).
  * @param view   The server's public view.
  * @param mySeat This player's seat, or null when not seated.
  * @returns {{
@@ -17,10 +17,13 @@
 export function planRemoteUpdate(local, view, mySeat) {
   // A new word replaces the guess list. Normally it's shorter, but while we
   // were away the next game may already have caught up, so also compare
-  // contents, and treat "was over, now isn't" as new.
+  // contents, and treat "was over, now isn't" as new. Same guesses can still
+  // be a new word (a family's usual starter), but then their scores differ.
+  const sameRow = (g, i) =>
+    view.guesses[i] === g && view.scores[i]?.join() === local.scores[i]?.join();
   const reset =
     view.guesses.length < local.guesses.length ||
-    local.guesses.some((g, i) => view.guesses[i] !== g) ||
+    !local.guesses.every(sameRow) ||
     (local.over && !view.over);
 
   const shown = reset ? 0 : local.guesses.length;

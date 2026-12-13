@@ -100,7 +100,9 @@ test('third client gets full; unknown room and bad code are rejected', async () 
   const { code } = await twoPlayers();
   const c = await client();
   assert.deepEqual(await emit(c, 'join', { code, playerId: 'pc', name: 'Cy' }), { error: 'full' });
-  assert.deepEqual(await emit(c, 'join', { code: 'MOON', playerId: 'pc', name: 'Cy' }), { error: 'no-such-room' });
+  // ZZZZ: a valid code that pickCode never generates (a CODE_WORDS entry would
+  // occasionally be the room just created).
+  assert.deepEqual(await emit(c, 'join', { code: 'ZZZZ', playerId: 'pc', name: 'Cy' }), { error: 'no-such-room' });
   assert.deepEqual(await emit(c, 'join', { code: 'fr0g', playerId: 'pc', name: 'Cy' }), { error: 'bad-code' });
   assert.deepEqual(await emit(c, 'join', { code, playerId: 'pc', name: '   ' }), { error: 'bad-name' });
 });
@@ -114,6 +116,41 @@ test('reconnect: disconnect marks seat offline; same playerId gets the seat back
   const res = await emit(a2, 'join', { code, playerId: 'pa', name: 'Ann' });
   assert.equal(res.seat, 0);
   assert.equal(res.view.turn, 0);
+});
+
+test('joining the same room again on the same socket answers ok with the same seat', async () => {
+  const a = await client();
+  const created = await emit(a, 'create', { playerId: 'pa', name: 'Ann' });
+  // A client whose first ack timed out retries on the same socket.
+  const again = await emit(a, 'join', { code: created.code, playerId: 'pa', name: 'Ann' });
+  assert.equal(again.ok, true);
+  assert.equal(again.code, created.code);
+  assert.equal(again.seat, created.seat);
+  assert.equal(again.view.seats.filter(Boolean).length, 1);
+  // Still refused: another room, or creating a second one.
+  assert.deepEqual(await emit(a, 'join', { code: 'ZZZZ', playerId: 'pa', name: 'Ann' }), { error: 'already-in-room' });
+  assert.deepEqual(await emit(a, 'create', { playerId: 'pa', name: 'Ann' }), { error: 'already-in-room' });
+});
+
+test('a room loaded from the store starts with every seat away', async () => {
+  // As if the server crashed mid-game: both seats were saved as connected.
+  const room = createRoom('MILK', 'plumb', Date.now());
+  room.seats = [{ playerId: 'pa', name: 'Ann', connected: true }, { playerId: 'pb', name: 'Bo', connected: true }];
+  room.turn = 1;
+  await store.save(room);
+  const a = await client();
+  const res = await emit(a, 'join', { code: 'MILK', playerId: 'pa', name: 'Ann' });
+  assert.equal(res.seat, 0);
+  assert.equal(res.view.seats[0].connected, true);
+  assert.equal(res.view.seats[1].connected, false);
+  // So Ann can take Bo's turn rather than wait on a ghost.
+  assert.deepEqual(await emit(a, 'take'), { ok: true });
+});
+
+test('a store failure while loading a room answers server-error, not no-such-room', async () => {
+  store.get = async () => { throw new Error('redis down'); };
+  const a = await client();
+  assert.deepEqual(await emit(a, 'join', { code: 'MILK', playerId: 'pa', name: 'Ann' }), { error: 'server-error' });
 });
 
 test('pass moves the turn', async () => {
