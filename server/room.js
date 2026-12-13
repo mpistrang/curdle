@@ -5,6 +5,7 @@
 
 import { scoreGuess, MAX_GUESSES, WORD_LENGTH } from '../public/js/game.js';
 
+export const MAX_SEATS = 4;
 const NAME_MAX = 16; // user-perceived characters (graphemes), not UTF-16 units
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -17,8 +18,11 @@ export function createRoom(code, answer, now) {
     current: '',
     over: false,
     won: false,
-    seats: [null, null],
+    seats: Array(MAX_SEATS).fill(null),
     turn: null,
+    // 'turns' (one typist at a time) or 'free' (everyone types into one row).
+    mode: 'turns',
+    modeBy: null, // seat that last changed the mode, so clients can say who did
     updatedAt: now,
   };
 }
@@ -68,12 +72,26 @@ export function setConnected(room, seat, connected) {
   if (room.seats[seat]) room.seats[seat].connected = connected;
 }
 
+/** Seats that are occupied and connected: who can actually be played with now. */
+export function hereSeats(room) {
+  const here = [];
+  room.seats.forEach((s, i) => {
+    if (s && s.connected) here.push(i);
+  });
+  return here;
+}
+
 export function leave(room, seat) {
   room.seats[seat] = null;
   if (room.turn !== seat) return;
-  const other = 1 - seat;
-  room.turn = room.seats[other] ? other : null;
-  room.current = '';
+  // Next player here, in seat order after the leaver (wrapping); failing that,
+  // anyone still seated; failing that, nobody.
+  const order = room.seats.map((_, i) => (seat + 1 + i) % room.seats.length);
+  const next = order.find((i) => room.seats[i]?.connected) ?? order.find((i) => room.seats[i]);
+  room.turn = next ?? null;
+  // Take turns: the half-typed row was the leaver's, so it goes with them.
+  // Free for all: the row is everyone's, so it stays for whoever is left.
+  if (!isFree(room)) room.current = '';
 }
 
 export function rename(room, seat, name) {
@@ -90,7 +108,22 @@ function turnError(room, seat) {
   return null;
 }
 
+// Rooms saved before modes existed have no `mode`; they play as take-turns.
+const isFree = (room) => room.mode === 'free';
+
+/** Either player may switch; re-selecting the current mode is a quiet success. */
+export function setMode(room, seat, mode) {
+  if (mode !== 'turns' && mode !== 'free') return 'bad-mode';
+  if (mode === (room.mode ?? 'turns')) return null;
+  room.mode = mode;
+  room.modeBy = seat;
+  // Back in take-turns the switcher holds the turn, so someone clearly has it.
+  if (mode === 'turns') room.turn = seat;
+  return null;
+}
+
 export function type(room, seat, current) {
+  if (isFree(room)) return 'free-mode'; // free mode types per key, never whole rows
   const err = turnError(room, seat);
   if (err) return err;
   if (typeof current !== 'string' || !/^[a-z]{0,5}$/.test(current)) return 'bad-input';
@@ -98,9 +131,29 @@ export function type(room, seat, current) {
   return null;
 }
 
+/**
+ * One keystroke on the shared row. Applying keys one at a time on the server
+ * (instead of replacing the row) is what lets two people type at once.
+ */
+export function key(room, seat, k) {
+  if (room.over) return 'game-over';
+  if (!isFree(room) && room.turn !== seat) return 'not-your-turn';
+  if (k === 'Backspace') {
+    room.current = room.current.slice(0, -1);
+  } else if (typeof k === 'string' && /^[a-z]$/.test(k)) {
+    if (room.current.length < WORD_LENGTH) room.current += k;
+  } else {
+    return 'bad-input';
+  }
+  return null;
+}
+
 export function guess(room, seat, word, valid) {
-  const err = turnError(room, seat);
+  const free = isFree(room);
+  // In free mode anyone may submit, and the shared row is the word.
+  const err = free ? (room.over ? 'game-over' : null) : turnError(room, seat);
   if (err) return err;
+  if (free) word = room.current;
   if (typeof word !== 'string' || word.length < WORD_LENGTH) return 'too-short';
   if (!valid.has(word)) return 'not-a-word';
 
@@ -113,23 +166,38 @@ export function guess(room, seat, word, valid) {
   } else if (room.guesses.length >= MAX_GUESSES) {
     room.over = true;
   }
+  // Auto-pass only when it's unambiguous: the guesser plus exactly one other
+  // player here. With 3-4 here the holder chooses (see pass); with nobody else
+  // here the turn stays, since passing to an away player would stall the game.
+  if (!free && !room.over) {
+    const here = hereSeats(room);
+    if (here.length === 2 && here.includes(seat)) room.turn = here.find((i) => i !== seat);
+  }
   return null;
 }
 
-export function pass(room, seat) {
+/** `to` is optional when exactly one other player is here. */
+export function pass(room, seat, to) {
+  if (isFree(room)) return 'free-mode';
   const err = turnError(room, seat);
   if (err) return err;
-  const other = 1 - seat;
-  if (!room.seats[other]) return 'no-one-to-pass-to';
-  room.turn = other;
+  const targets = hereSeats(room).filter((i) => i !== seat);
+  if (targets.length === 0) return 'no-one-to-pass-to';
+  if (to === undefined || to === null) {
+    if (targets.length > 1) return 'choose-who';
+    to = targets[0];
+  }
+  if (!targets.includes(to)) return 'bad-target';
+  room.turn = to;
   room.current = '';
   return null;
 }
 
-/** Lets the remaining player carry on when the turn holder has gone quiet. */
+/** Take the turn at any time, even from a holder who is here. */
 export function takeTurn(room, seat) {
-  const holder = room.turn === null ? null : room.seats[room.turn];
-  if (holder && holder.connected) return 'holder-is-here';
+  if (isFree(room)) return 'free-mode';
+  if (room.over) return 'game-over';
+  if (room.turn === seat) return null;
   room.turn = seat;
   room.current = '';
   return null;
@@ -157,6 +225,8 @@ export function publicView(room) {
     won: room.won,
     answer: room.over ? room.answer : null,
     turn: room.turn,
+    mode: room.mode ?? 'turns',
+    modeBy: room.modeBy ?? null,
     seats: room.seats.map((s) => (s ? { name: s.name, connected: s.connected } : null)),
   };
 }

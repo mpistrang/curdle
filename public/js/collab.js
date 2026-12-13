@@ -10,7 +10,7 @@ import { getPlayerId } from './identity.js';
 const WAKING_AFTER_MS = 2000;
 const KEEPALIVE_MS = 300000;
 const ACK_TIMEOUT_MS = 15000; // an unanswered emit must not hang a promise forever
-// Render counts inbound WebSocket traffic (Socket.IO pings every 25 s) as
+// Render counts inbound WebSocket traffic (Socket.IO pings every 10 s) as
 // activity, so an open tab nobody looks at would burn the workspace's shared
 // free hours. Hang up after this long hidden, or idle while visible (Ruling 13).
 const HIDDEN_PAUSE_MS = 5 * 60 * 1000;
@@ -225,10 +225,25 @@ export function connect(
     }
   }
 
+  // Closing the tab or navigating away: hang up now, so the others see us
+  // leave at once rather than after the server's check-in (~10-20 s). It's a
+  // pause, not a leave: the room is kept, so a back/forward-cache restore
+  // (pageshow with `persisted`) reconnects and rejoins like any resume.
+  function onPageHide() {
+    clearTimeout(hiddenTimer); // pausing now; the hidden timer would only re-pause later
+    pause();
+  }
+
+  function onPageShow(event) {
+    if (event.persisted) resume();
+  }
+
   // Capture phase, so a key that resumes is seen here before app.js drops it.
   const ACTIVITY = ['keydown', 'pointerdown'];
   for (const type of ACTIVITY) doc?.addEventListener(type, onActivity, true);
   doc?.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pageshow', onPageShow);
 
   evaluate();
 
@@ -250,8 +265,14 @@ export function connect(
     type(current) {
       socket.volatile.emit('type', { current });
     },
+    // Free for all: one letter ('a'..'z') or 'Backspace'. Acked, not volatile:
+    // app.js counts keys in flight and waits for them before Enter.
+    key: (k) => request('key', { k }),
+    // In free mode the server guesses its own row and ignores `word`.
     guess: (word) => request('guess', { word }),
-    pass: () => request('pass', {}),
+    setMode: (mode) => request('mode', { mode }),
+    // `to` is a seat; leave it out with two players (the server picks the other).
+    pass: (to) => request('pass', { to }),
     take: () => request('take', {}),
     newWord: () => request('new-word', {}),
     async rename(name) {
@@ -274,6 +295,8 @@ export function connect(
       window.removeEventListener('offline', evaluate);
       for (const type of ACTIVITY) doc?.removeEventListener(type, onActivity, true);
       doc?.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
       socket.disconnect();
     },
   });

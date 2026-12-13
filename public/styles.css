@@ -403,16 +403,40 @@ button:focus-visible, .key:focus-visible { outline: 3px solid var(--ink); outlin
 .sheet > form .btn { width: 100%; }
 
 /* ---------- play together ---------- */
-/* In a room the bar takes ~80px above the board; shrink tiles to match so
-   small phones still fit without scrolling (the scene gives up the rest). */
-body.in-room { --tile: clamp(34px, min(13vw, calc((100dvh - 470px) / 7)), 60px); }
+/* In a room the bar (code and names, then the banner) sits above the board.
+   The glass is the whole point of the game, so it keeps a readable height
+   here too: the tiles shrink first (never below 28px). The bar's height
+   varies (names wrap onto a second line on a narrow phone, the banner onto
+   two), so collab-ui.js measures it into --bar-h. Besides the bar and the
+   keyboard's three rows of keys (same clamp as .key), 244px is everything
+   else: header 54, keyboard gaps 12, gaps around the board 20, its row gaps
+   30, bottom padding 10, scene padding 8 and 110 kept for the glass. The six
+   rows share what's left. */
+body.in-room {
+  --tile: clamp(28px, min(13vw, calc((100dvh - 3 * clamp(42px, 6.6dvh, 56px) - 244px - var(--bar-h, 90px)) / 6)), 60px);
+}
+body.in-room .play { gap: 10px; }
+/* Short phones (e.g. an iPhone SE with Safari's bars, ~553px): same glass,
+   just smaller (the user's call). Once the tiles are at their 28px floor
+   the scene gives up height down to a 48px drawing (glass outline ~26px), the
+   smallest at which the face and lemon still read; the gaps tighten a little
+   too. Keys keep their size. Rooms only: solo is untouched. */
+@media (max-height: 660px) {
+  body.in-room .top { padding-bottom: 0; }
+  body.in-room .scene { min-height: 48px; padding: 0; }
+  body.in-room .play { gap: 6px; }
+  body.in-room .collab-bar { gap: 4px; }
+}
 @media (min-width: 820px) and (min-height: 620px) {
-  body.in-room { --tile: clamp(40px, calc((100dvh - 410px) / 7), 62px); }
+  body.in-room { --tile: clamp(40px, calc((100dvh - 330px - var(--bar-h, 90px)) / 7), 62px); }
 }
 .collab-sheet form[method="dialog"] .btn { width: 100%; }
 
 .btn.small { padding: 5px 12px; font-size: 0.9rem; border-width: 2px; }
 .btn.big { width: 100%; padding: 14px 18px; font-size: 1.2rem; }
+/* Grandparents on phones: every button in the room bar is at least 40px tall
+   (the names and the banner's Share). */
+.collab-bar .btn.small { min-height: 40px; }
 
 .collab-bar {
   width: 100%;
@@ -421,7 +445,6 @@ body.in-room { --tile: clamp(34px, min(13vw, calc((100dvh - 470px) / 7)), 60px);
   gap: 6px;
 }
 .collab-bar[hidden] { display: none; } /* `display: grid` would otherwise beat [hidden] */
-.bar-top { display: flex; align-items: center; gap: 8px; }
 .room-code {
   margin: 0;
   font-family: var(--font-round);
@@ -429,40 +452,68 @@ body.in-room { --tile: clamp(34px, min(13vw, calc((100dvh - 470px) / 7)), 60px);
   font-size: 0.95rem;
   white-space: nowrap;
 }
-.room-code strong { font-size: 1.35rem; font-weight: 700; letter-spacing: 0.06em; }
+.room-code strong { font-size: 1.2rem; font-weight: 700; letter-spacing: 0.06em; }
+/* The code keeps its spot on the left; the names wrap beside it, so four
+   players take two rows at most on a phone (three would push the board off). */
+.bar-mid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.room-code { flex: none; }
 .players {
   list-style: none;
   margin: 0;
   padding: 0;
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
-  column-gap: 10px;
-  font-size: 0.85rem;
-  color: var(--ink-soft);
+  gap: 2px 4px;
 }
-.players li {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.players li { display: flex; min-width: 0; max-width: 100%; }
+/* Each name is a button. When tapping it does something (pass to them, or
+   take the turn on my own name) it looks like one: a milk pill with an ink
+   border. Otherwise it reads as a plain name. */
+.player {
+  display: block;
   min-width: 0;
   max-width: 100%;
+  min-height: 40px;
+  padding: 0 10px 0 8px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--milk);
+  box-shadow: 0 2px 0 var(--sky-deep);
+  font-family: var(--font-round);
+  font-weight: 600;
+  font-size: 0.92rem;
+  line-height: 36px;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-/* Here/away dot: filled green-ish lemon when here, hollow when away. */
-.players li::before {
+.player:disabled {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  padding: 0 4px;
+  color: var(--ink-soft);
+  font-weight: 500;
+  cursor: default;
+}
+/* Here/away dot: filled green when here, hollow when away. */
+.player::before {
   content: '';
-  flex: none;
+  display: inline-block;
+  vertical-align: middle;
   width: 9px; height: 9px;
+  margin: -2px 5px 0 0;
   border-radius: 50%;
   border: 2px solid var(--ink);
   background: #7cc576;
 }
-.players li.away::before { background: transparent; border-color: var(--curd); }
-.bar-actions { display: flex; gap: 6px; flex: none; }
+.player.away::before { background: transparent; border-color: var(--curd); }
 
 .turn-banner {
   display: flex;
@@ -471,16 +522,76 @@ body.in-room { --tile: clamp(34px, min(13vw, calc((100dvh - 470px) / 7)), 60px);
   gap: 8px;
   min-height: 44px;
   padding: 4px 6px 4px 16px;
-  border-radius: 999px;
+  border-radius: 22px;
   border: 2px solid var(--ink);
   background: var(--sky-deep);
   font-family: var(--font-round);
   font-weight: 600;
-  font-size: 1.2rem;
+  font-size: 1.1rem;
+  line-height: 1.2;
 }
 .turn-banner.mine { background: var(--lemon); }
-.turn-banner span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "Waiting for someone to join…" beside Share takes two lines on a small phone. */
+#turn-text { min-width: 0; text-wrap: balance; }
+/* With the tip beside it the banner stays one line (44px): a long name ends in "…". */
+.turn-banner:has(.name-tip:not([hidden])) #turn-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The name tip: a milk bubble filling the right of the banner's row, with a
+   point poking up at the names. Inside the banner rather than a row of its
+   own, so showing it never adds height (the glass and board keep their room).
+   The negative margins let it use the banner's padding: 40px tall, flush
+   with its border. */
+.name-tip {
+  position: relative;
+  flex: 0 1 auto;
+  max-width: 62%;
+  min-height: 40px;
+  margin: -4px -6px -4px auto;
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  border: 2px solid var(--ink);
+  border-radius: 20px;
+  background: var(--milk);
+  font-size: 0.85rem;
+  line-height: 1.1;
+}
+.name-tip[hidden] { display: none; }
+.name-tip::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  left: 22px;
+  width: 11px; height: 11px;
+  background: var(--milk);
+  border: solid var(--ink);
+  border-width: 2px 0 0 2px;
+  transform: rotate(45deg);
+}
+#name-tip-text { min-width: 0; }
+/* At least 40px to tap: it overlaps the bubble's own border. */
+.tip-close {
+  flex: none;
+  width: 40px; height: 40px;
+  margin: -2px -2px -2px 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  font-size: 1.4rem;
+  line-height: 1;
+  color: var(--ink-soft);
+}
 .turn-banner .btn { flex: none; }
+
+/* The in-room menu (the people icon). */
+.collab-sheet .mode-switch { display: flex; }
+.mode-switch .btn { flex: 1; min-height: 48px; padding: 8px 10px; }
+.mode-switch .btn:first-child { border-radius: 999px 0 0 999px; }
+.mode-switch .btn:last-child { border-radius: 0 999px 999px 0; margin-left: -2px; }
+.mode-switch .btn[aria-pressed="true"] { background: var(--lemon); }
+.mode-switch .btn:disabled { opacity: 0.6; cursor: default; }
+.collab-sheet .actions .btn { flex: 1; }
+.collab-sheet .room-back { margin-top: 12px; }
 
 .collab-sheet .field-row { display: flex; gap: 8px; }
 .field {

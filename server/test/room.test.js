@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createRoom, cleanName, join, setConnected, leave, rename,
-  type, guess, pass, takeTurn, newWord, publicView,
+  type, guess, pass, takeTurn, newWord, publicView, setMode, key, hereSeats,
 } from '../room.js';
 
 const valid = new Set(['lemon', 'crane', 'melon']);
@@ -35,16 +35,18 @@ test('rejoining updates the name', () => {
   assert.equal(r.seats[0].name, 'Big Kid');
 });
 
-test('third player is refused while both are connected', () => {
+test('third player takes the next empty seat (rooms hold four)', () => {
   const r = twoPlayers();
-  assert.deepEqual(join(r, 'c', 'X'), { error: 'full' });
+  assert.deepEqual(join(r, 'c', 'X'), { seat: 2 });
 });
 
-test('newcomer takes a disconnected seat', () => {
+test('newcomer takes a disconnected seat once all four are taken', () => {
   const r = twoPlayers();
+  join(r, 'c', 'C');
+  join(r, 'd', 'D');
   setConnected(r, 1, false);
-  assert.deepEqual(join(r, 'c', 'Grandpa'), { seat: 1 });
-  assert.equal(r.seats[1].playerId, 'c');
+  assert.deepEqual(join(r, 'e', 'Grandpa'), { seat: 1 });
+  assert.equal(r.seats[1].playerId, 'e');
   assert.equal(r.seats[1].connected, true);
 });
 
@@ -75,6 +77,7 @@ test('rejects short and unknown words', () => {
 
 test('six misses ends the game lost', () => {
   const r = twoPlayers();
+  setConnected(r, 1, false); // otherwise auto-pass alternates the turn between guesses
   for (let i = 0; i < 6; i++) assert.equal(guess(r, 0, 'crane', valid), null);
   assert.ok(r.over);
   assert.ok(!r.won);
@@ -97,12 +100,25 @@ test('pass with no one else is refused', () => {
   assert.equal(pass(r, 0), 'no-one-to-pass-to');
 });
 
-test('take turn only when the holder is away', () => {
+test('take turn works any time in turns mode, even while the holder is here', () => {
   const r = twoPlayers();
-  assert.equal(takeTurn(r, 1), 'holder-is-here');
-  setConnected(r, 0, false);
+  r.current = 'ab';
   assert.equal(takeTurn(r, 1), null);
   assert.equal(r.turn, 1);
+  assert.equal(r.current, '');
+  setConnected(r, 0, false);
+  assert.equal(takeTurn(r, 0), null);
+  assert.equal(r.turn, 0);
+});
+
+test('take turn is a no-op for the holder and refused after the game', () => {
+  const r = twoPlayers();
+  r.current = 'ab';
+  assert.equal(takeTurn(r, 0), null);
+  assert.equal(r.current, 'ab');
+  r.over = true;
+  assert.equal(takeTurn(r, 1), 'game-over');
+  assert.equal(r.turn, 0);
 });
 
 test('leaving hands the turn over', () => {
@@ -110,6 +126,21 @@ test('leaving hands the turn over', () => {
   leave(r, 0);
   assert.equal(r.turn, 1);
   assert.equal(r.seats[0], null);
+});
+
+test('leaving as holder clears the row in take-turns but keeps the shared row in free', () => {
+  const r = twoPlayers();
+  r.current = 'lem';
+  leave(r, 0);
+  assert.equal(r.current, '');
+
+  const f = twoPlayers();
+  setMode(f, 0, 'free');
+  key(f, 0, 'l');
+  key(f, 1, 'e');
+  leave(f, 0); // seat 0 still holds the (unused) turn in free mode
+  assert.equal(f.turn, 1);
+  assert.equal(f.current, 'le');
 });
 
 test('leaving as the last player leaves no turn, and the next joiner gets it', () => {
@@ -188,4 +219,231 @@ test('type rejects non-letters and over-length', () => {
   assert.equal(type(r, 0, 'ab1'), 'bad-input');
   assert.equal(type(r, 0, 'abcdef'), 'bad-input');
   assert.equal(type(r, 0, 'ABC'), 'bad-input');
+});
+
+// ---- Play modes: take-turns auto-pass and free-for-all ----
+
+test('new room is take-turns, and publicView exposes mode and modeBy', () => {
+  const r = twoPlayers();
+  assert.equal(r.mode, 'turns');
+  assert.equal(r.modeBy, null);
+  assert.equal(publicView(r).mode, 'turns');
+  assert.equal(publicView(r).modeBy, null);
+});
+
+test('publicView reports turns for a room saved without a mode', () => {
+  const r = twoPlayers();
+  delete r.mode;
+  assert.equal(publicView(r).mode, 'turns');
+});
+
+test('turns: an accepted guess passes to a connected other player', () => {
+  const r = twoPlayers();
+  assert.equal(guess(r, 0, 'crane', valid), null);
+  assert.equal(r.turn, 1);
+});
+
+test('turns: the turn stays when the other player is away', () => {
+  const r = twoPlayers();
+  setConnected(r, 1, false);
+  guess(r, 0, 'crane', valid);
+  assert.equal(r.turn, 0);
+});
+
+test('turns: the turn stays when there is no other seat', () => {
+  const r = createRoom('FROG', 'lemon', 0);
+  join(r, 'a', 'Kid');
+  guess(r, 0, 'crane', valid);
+  assert.equal(r.turn, 0);
+});
+
+test('turns: no pass when the guess wins or is the sixth miss', () => {
+  const r = twoPlayers();
+  guess(r, 0, 'lemon', valid);
+  assert.equal(r.won, true);
+  assert.equal(r.turn, 0);
+
+  const r2 = twoPlayers();
+  r2.guesses = ['crane', 'crane', 'crane', 'crane', 'crane'];
+  guess(r2, 0, 'melon', valid);
+  assert.equal(r2.over, true);
+  assert.equal(r2.turn, 0);
+});
+
+test('turns: a rejected word does not pass the turn', () => {
+  const r = twoPlayers();
+  assert.equal(guess(r, 0, 'zzzzz', valid), 'not-a-word');
+  assert.equal(r.turn, 0);
+});
+
+test('setMode switches modes and records who did it', () => {
+  const r = twoPlayers();
+  assert.equal(setMode(r, 1, 'free'), null);
+  assert.equal(r.mode, 'free');
+  assert.equal(r.modeBy, 1);
+  assert.equal(setMode(r, 0, 'turns'), null);
+  assert.equal(r.mode, 'turns');
+  assert.equal(r.modeBy, 0);
+  assert.equal(r.turn, 0);
+  assert.equal(setMode(r, 0, 'x'), 'bad-mode');
+});
+
+test('setMode to the current mode changes nothing', () => {
+  const r = twoPlayers();
+  r.turn = 1;
+  assert.equal(setMode(r, 0, 'turns'), null);
+  assert.equal(r.modeBy, null);
+  assert.equal(r.turn, 1);
+  setMode(r, 1, 'free');
+  assert.equal(setMode(r, 0, 'free'), null);
+  assert.equal(r.modeBy, 1);
+});
+
+test('free: both seats key letters in call order, Backspace removes, sixth ignored', () => {
+  const r = twoPlayers();
+  setMode(r, 0, 'free');
+  assert.equal(key(r, 0, 'c'), null);
+  assert.equal(key(r, 1, 'r'), null);
+  assert.equal(r.current, 'cr');
+  assert.equal(key(r, 1, 'Backspace'), null);
+  assert.equal(r.current, 'c');
+  key(r, 0, 'Backspace');
+  assert.equal(key(r, 0, 'Backspace'), null); // empty: no-op
+  assert.equal(r.current, '');
+  for (const k of 'cranes') assert.equal(key(r, 0, k), null);
+  assert.equal(r.current, 'crane');
+});
+
+test('free: key rejects non-letters; type, pass and takeTurn are refused', () => {
+  const r = twoPlayers();
+  setMode(r, 0, 'free');
+  assert.equal(key(r, 0, '1'), 'bad-input');
+  assert.equal(key(r, 0, 'A'), 'bad-input');
+  assert.equal(key(r, 0, 'ab'), 'bad-input');
+  assert.equal(type(r, 0, 'abc'), 'free-mode');
+  assert.equal(pass(r, 0), 'free-mode');
+  assert.equal(takeTurn(r, 1), 'free-mode');
+});
+
+test('free: either seat can guess, and the shared row is the word', () => {
+  const r = twoPlayers();
+  setMode(r, 0, 'free');
+  r.current = 'crane';
+  assert.equal(guess(r, 1, 'ignored', valid), null);
+  assert.deepEqual(r.guesses, ['crane']);
+  assert.equal(r.current, '');
+  r.current = 'cra';
+  assert.equal(guess(r, 1, 'ignored', valid), 'too-short');
+});
+
+test('turns: key needs the turn; the holder can key', () => {
+  const r = twoPlayers();
+  assert.equal(key(r, 1, 'a'), 'not-your-turn');
+  assert.equal(key(r, 0, 'a'), null);
+  assert.equal(r.current, 'a');
+});
+
+// ---- Up to four players ----
+
+function fourPlayers() {
+  const r = createRoom('FROG', 'lemon', 0);
+  ['a', 'b', 'c', 'd'].forEach((id) => join(r, id, id));
+  return r;
+}
+
+test('four players can join; a fifth is refused or takes an away seat', () => {
+  const r = fourPlayers();
+  assert.equal(r.seats.length, 4);
+  assert.deepEqual(join(r, 'e', 'E'), { error: 'full' });
+  setConnected(r, 2, false);
+  assert.deepEqual(join(r, 'e', 'E'), { seat: 2 });
+});
+
+test('a newcomer takes the first empty seat before an away one', () => {
+  const r = fourPlayers();
+  setConnected(r, 0, false);
+  leave(r, 3);
+  assert.deepEqual(join(r, 'e', 'E'), { seat: 3 });
+});
+
+test('hereSeats lists only occupied, connected seats', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  leave(r, 2);
+  assert.deepEqual(hereSeats(r), [0, 3]);
+});
+
+test('three here: an accepted guess does not auto-pass', () => {
+  const r = fourPlayers();
+  setConnected(r, 3, false);
+  guess(r, 0, 'crane', valid);
+  assert.equal(r.turn, 0);
+});
+
+test('two here among four seats: auto-pass still happens', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  setConnected(r, 3, false);
+  guess(r, 0, 'crane', valid);
+  assert.equal(r.turn, 2);
+});
+
+test('pass with a target moves the turn; without one it must be unambiguous', () => {
+  const r = fourPlayers();
+  r.current = 'ab';
+  assert.equal(pass(r, 0), 'choose-who');
+  assert.equal(pass(r, 0, 2), null);
+  assert.equal(r.turn, 2);
+  assert.equal(r.current, '');
+  assert.equal(pass(r, 2, 0), null); // back again
+  assert.equal(r.turn, 0);
+});
+
+test('pass rejects self, away and unknown targets', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  assert.equal(pass(r, 0, 1), 'bad-target');
+  assert.equal(pass(r, 0, 0), 'bad-target');
+  assert.equal(pass(r, 0, 7), 'bad-target');
+  assert.equal(pass(r, 0, '2'), 'bad-target');
+  assert.equal(r.turn, 0);
+});
+
+test('pass with only one valid target needs no target; with none it is refused', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  setConnected(r, 3, false);
+  assert.equal(pass(r, 0), null);
+  assert.equal(r.turn, 2);
+  setConnected(r, 0, false);
+  setConnected(r, 2, false);
+  setConnected(r, 2, true);
+  assert.equal(pass(r, 2), 'no-one-to-pass-to');
+});
+
+test('leaving as holder passes to the next here seat, else any occupied seat', () => {
+  const r = fourPlayers();
+  setConnected(r, 1, false);
+  leave(r, 0);
+  assert.equal(r.turn, 2);
+
+  const r2 = fourPlayers();
+  setConnected(r2, 1, false);
+  setConnected(r2, 2, false);
+  setConnected(r2, 3, false);
+  leave(r2, 0);
+  assert.equal(r2.turn, 1);
+
+  const r3 = fourPlayers();
+  r3.turn = 3;
+  leave(r3, 3); // wraps around to seat 0
+  assert.equal(r3.turn, 0);
+});
+
+test('key after the game is over is refused in either mode', () => {
+  const r = twoPlayers();
+  r.over = true;
+  assert.equal(key(r, 0, 'a'), 'game-over');
+  setMode(r, 0, 'free');
+  assert.equal(key(r, 1, 'a'), 'game-over');
 });

@@ -114,20 +114,26 @@
     </section>
 
     <section class="play">
-      <!-- Collab only (hidden in solo); filled by collab-ui.js. -->
+      <!-- Collab only (hidden in solo); filled by collab-ui.js. Kept to two
+           lines so the glass always has room: the code and the players' names
+           (tap a name to pass or take the turn), then the banner. Everything
+           else lives in the Play together sheet's "room" step. -->
       <div id="collab-bar" class="collab-bar" hidden>
-        <div class="bar-top">
+        <div class="bar-mid">
           <p class="room-code">Room <strong id="room-code"></strong></p>
           <ul id="players" class="players" aria-label="Players"></ul>
-          <div class="bar-actions">
-            <button class="btn small" id="share-room-btn" type="button">Share</button>
-            <button class="btn small" id="leave-btn" type="button">Leave</button>
-          </div>
         </div>
         <div id="turn-banner" class="turn-banner">
           <span id="turn-text" role="status" aria-live="polite"></span>
-          <button class="btn small" id="pass-btn" type="button" hidden></button>
-          <button class="btn small" id="take-btn" type="button" hidden>Take the turn</button>
+          <!-- How to pass or take the turn, pointing up at the names. It sits in
+               the banner's own row so it never pushes the board down or covers
+               the glass. Shown until dismissed once (remembered on this device). -->
+          <div id="name-tip" class="name-tip" hidden>
+            <span id="name-tip-text"></span>
+            <button class="tip-close" id="name-tip-close" type="button" aria-label="Hide tip">×</button>
+          </div>
+          <!-- Only while alone: the one moment Share is needed on screen. -->
+          <button class="btn small" id="share-banner-btn" type="button" hidden>Share</button>
         </div>
       </div>
       <div id="board" class="board" role="grid" aria-label="Guesses"></div>
@@ -208,10 +214,17 @@
     <section data-step="room" hidden>
       <h2 id="in-room-title"></h2>
       <p id="in-room-name" class="muted"></p>
+      <button class="btn big" id="share-room-btn" type="button">Share the game</button>
+      <p class="or">How do you want to play?</p>
+      <div class="mode-switch" role="group" aria-label="How to play">
+        <button class="btn" id="mode-turns-btn" type="button" aria-pressed="true">Take turns</button>
+        <button class="btn" id="mode-free-btn" type="button" aria-pressed="false">Free for all</button>
+      </div>
       <div class="actions">
         <button class="btn" id="room-rename-btn" type="button">Change name</button>
-        <form method="dialog"><button class="btn primary">Back to the game</button></form>
+        <button class="btn" id="leave-btn" type="button">Leave</button>
       </div>
+      <form method="dialog" class="room-back"><button class="btn primary">Back to the game</button></form>
     </section>
   </dialog>
 

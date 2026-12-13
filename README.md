@@ -65,8 +65,21 @@ word and is not counted as a loss.
 
 ## Play together
 
-Two people can play the same word from different devices. Solo play is
+Up to four people can play the same word from different devices. Solo play is
 unchanged and stays fully offline; "Play together" needs the collab server.
+
+In a room the screen stays as simple as solo: the glass, the board and the
+keyboard, plus one line with the room code and everyone's names and one banner
+saying whose turn it is. Turns change hands by tapping names; a small tip in
+the banner says so until you close it with its ×. **Take turns**:
+one person types at a time; on your turn, tap someone's name to pass to them
+(only people who are here); on someone else's turn, tap your own name to take
+over. With two players the turn also passes on its own after each guess.
+**Free for all**: everyone types into the same row at once, and anyone can
+press Enter. Everything else is in the people-icon menu: share the game, switch
+between Take turns and Free for all (everyone sees a note saying who switched),
+change your name, or leave. While you're waiting alone, the banner has its own
+Share button. Notes also say when someone joins, leaves or comes back.
 
 Two Render services: the static site (`curdle`) and a small Node web service
 (`curdle-collab`, in `server/`) that owns each room's game over Socket.IO.

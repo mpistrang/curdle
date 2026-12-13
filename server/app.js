@@ -27,6 +27,10 @@ export function createCollabServer({ store, allowedOrigins, log = silentLog }) {
   const httpServer = createServer(app);
   const io = new Server(httpServer, {
     cors: { origin: allowedOrigins },
+    // Tighter than the 25s/20s defaults so a silently dropped player shows as
+    // away (and can be replaced) within ~20s.
+    pingInterval: 10000,
+    pingTimeout: 10000,
     // CORS headers only stop browsers reading responses; this actually refuses
     // the connection. Requests with no Origin (native clients) are let through.
     allowRequest: (req, callback) => {
@@ -217,7 +221,11 @@ export function createCollabServer({ store, allowedOrigins, log = silentLog }) {
     // `type` fires per keystroke: broadcast only, no save.
     action('type', (room, seat, p) => rules.type(room, seat, p.current), { persist: false });
     action('guess', (room, seat, p) => rules.guess(room, seat, p.word, VALID));
-    action('pass', (room, seat) => rules.pass(room, seat));
+    // `key` is the free-mode per-keystroke event: broadcast only, like `type`.
+    action('key', (room, seat, p) => rules.key(room, seat, p.k), { persist: false });
+    action('mode', (room, seat, p) => rules.setMode(room, seat, p.mode));
+    // `to` is passed through untouched; the rules reject anything but a seat here.
+    action('pass', (room, seat, p) => rules.pass(room, seat, p.to));
     action('take', (room, seat) => rules.takeTurn(room, seat));
     action('new-word', (room, seat) => rules.newWord(room, seat, pickAnswer(ANSWERS)));
     action('rename', (room, seat, p) => {

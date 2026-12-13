@@ -28,16 +28,48 @@ afterEach(async () => {
 async function client() {
   const sock = connect(url, { transports: ['websocket'], forceNew: true, extraHeaders: { origin: ORIGIN } });
   clients.push(sock);
-  await new Promise((resolve, reject) => {
-    sock.once('connect', resolve);
-    sock.once('connect_error', reject);
+  await withTimeout('the client to connect', (done, fail) => {
+    sock.once('connect', done);
+    sock.once('connect_error', fail);
   });
   return sock;
 }
 
+// Every wait below rejects after WAIT_MS: a missed ack or state must fail the
+// test in seconds, not hang the run (node --test has no default timeout, and a
+// hung test skips afterEach, leaving the server listening).
+const WAIT_MS = 2000;
+function withTimeout(label, start) {
+  return new Promise((resolve, reject) => {
+    let cleanup;
+    const timer = setTimeout(() => {
+      // `start` may return anything (socket.emit returns the socket), so only
+      // call it when it is a function, or this throws before reject runs.
+      if (typeof cleanup === 'function') cleanup();
+      reject(new Error(`timed out waiting for ${label}`));
+    }, WAIT_MS);
+    const done = (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const fail = (err) => {
+      clearTimeout(timer);
+      reject(err);
+    };
+    cleanup = start(done, fail);
+  });
+}
+
 const emit = (sock, event, payload) =>
-  new Promise((resolve) => (payload === undefined ? sock.emit(event, resolve) : sock.emit(event, payload, resolve)));
-const nextState = (sock) => new Promise((resolve) => sock.once('state', resolve));
+  withTimeout(`ack of '${event}'`, (done) => {
+    if (payload === undefined) sock.emit(event, done);
+    else sock.emit(event, payload, done);
+  });
+const nextState = (sock) =>
+  withTimeout('next state', (done) => {
+    sock.once('state', done);
+    return () => sock.off('state', done);
+  });
 
 // Start a two-player room; both clients are seated and have drained the join broadcast.
 async function twoPlayers() {
@@ -98,6 +130,10 @@ test('valid guess broadcasts one guess and keeps the answer hidden', async () =>
 
 test('third client gets full; unknown room and bad code are rejected', async () => {
   const { code } = await twoPlayers();
+  // Rooms hold four players now, so fill the other two seats before the fifth.
+  for (const [id, name] of [['p3', 'Di'], ['p4', 'Ed']]) {
+    assert.ok((await emit(await client(), 'join', { code, playerId: id, name })).view);
+  }
   const c = await client();
   assert.deepEqual(await emit(c, 'join', { code, playerId: 'pc', name: 'Cy' }), { error: 'full' });
   // ZZZZ: a valid code that pickCode never generates (a CODE_WORDS entry would
@@ -234,9 +270,9 @@ test('new-word is refused mid-game', async () => {
 test('origin check: a client with a disallowed Origin header cannot connect', async () => {
   const evil = connect(url, { transports: ['websocket'], forceNew: true, reconnection: false, extraHeaders: { origin: 'http://evil' } });
   clients.push(evil);
-  const err = await new Promise((resolve) => {
-    evil.once('connect_error', resolve);
-    evil.once('connect', () => resolve(null));
+  const err = await withTimeout('the refused connection to report', (done) => {
+    evil.once('connect_error', done);
+    evil.once('connect', () => done(null));
   });
   assert.ok(err, 'expected connect_error');
 });
@@ -274,8 +310,13 @@ test('stale socket disconnecting leaves the new seat holder connected', async ()
   const { s2, code } = await staleSeatSetup();
   s2.close();
   await new Promise((r) => setTimeout(r, 50));
+  // Four seats now: fill the two empty ones, then a fifth is refused only if
+  // the new seat holder (Cy, seat 0) is still connected.
+  for (const [id, name] of [['p3', 'Di'], ['p4', 'Ed']]) {
+    assert.ok((await emit(await client(), 'join', { code, playerId: id, name })).view);
+  }
   const d = await client();
-  assert.deepEqual(await emit(d, 'join', { code, playerId: 'pd', name: 'Di' }), { error: 'full' });
+  assert.deepEqual(await emit(d, 'join', { code, playerId: 'pd', name: 'Fay' }), { error: 'full' });
 });
 
 test('a socket that drops while join is loading the room does not become a ghost seat', async () => {
@@ -284,7 +325,9 @@ test('a socket that drops while join is loading the room does not become a ghost
   const gate = new Promise((r) => (release = r));
   const realGet = store.get;
   let entered;
-  const inLoad = new Promise((r) => (entered = r));
+  const inLoad = withTimeout('the server to start loading the room', (done) => {
+    entered = done;
+  });
   store.get = async (code) => {
     entered();
     await gate;
@@ -294,11 +337,95 @@ test('a socket that drops while join is loading the room does not become a ghost
   a.emit('join', { code: 'MILK', playerId: 'pa', name: 'Ann' }, () => {});
   await inLoad; // make sure the server is mid-await before the drop
   a.close();
-  while (app.io.sockets.sockets.size > 0) await new Promise((r) => setTimeout(r, 5));
+  const deadline = Date.now() + WAIT_MS;
+  while (app.io.sockets.sockets.size > 0) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for the server to drop the closed socket');
+    await new Promise((r) => setTimeout(r, 5));
+  }
   release();
   await new Promise((r) => setTimeout(r, 50));
   const b = await client();
   const res = await emit(b, 'join', { code: 'MILK', playerId: 'pb', name: 'Bo' });
   assert.equal(res.seat, 0);
-  assert.deepEqual(res.view.seats.map((s) => s && s.name), ['Bo', null]);
+  assert.deepEqual(res.view.seats.map((s) => s && s.name), ['Bo', null, null, null]);
+});
+
+// --- collab play modes: four seats, auto-pass, choose-who, free for all ---
+
+// Resolves with the first state (from now on) that satisfies `pred`.
+const stateWhere = (sock, pred) =>
+  withTimeout('a matching state', (done) => {
+    const on = (s) => {
+      if (pred(s)) {
+        sock.off('state', on);
+        done(s);
+      }
+    };
+    sock.on('state', on);
+    return () => sock.off('state', on);
+  });
+
+// n clients seated in one fresh room (seat i has playerId `p${i}`).
+async function seated(n) {
+  const first = await client();
+  const { code } = await emit(first, 'create', { playerId: 'p0', name: 'P0' });
+  const socks = [first];
+  for (let i = 1; i < n; i++) {
+    const s = await client();
+    assert.ok((await emit(s, 'join', { code, playerId: `p${i}`, name: `P${i}` })).ok);
+    socks.push(s);
+  }
+  return { socks, code };
+}
+
+test('four clients fill a room; a fifth gets full', async () => {
+  const { code } = await seated(4);
+  assert.deepEqual(await emit(await client(), 'join', { code, playerId: 'p9', name: 'Zed' }), { error: 'full' });
+});
+
+test('turns mode with two players: a guess auto-passes the turn', async () => {
+  const { socks: [a, b] } = await seated(2);
+  const next = stateWhere(b, (s) => s.guesses.length === 1);
+  assert.deepEqual(await emit(a, 'guess', { word: 'crane' }), { ok: true });
+  assert.equal((await next).turn, 1);
+});
+
+test('turns mode with three players: a guess keeps the turn, pass {to} moves it', async () => {
+  const { socks: [a, b, c] } = await seated(3);
+  const guessed = stateWhere(b, (s) => s.guesses.length === 1);
+  assert.deepEqual(await emit(a, 'guess', { word: 'crane' }), { ok: true });
+  assert.equal((await guessed).turn, 0);
+  assert.deepEqual(await emit(a, 'pass'), { error: 'choose-who' });
+  const passed = stateWhere(c, (s) => s.turn === 2);
+  assert.deepEqual(await emit(a, 'pass', { to: 2 }), { ok: true });
+  assert.equal((await passed).turn, 2);
+  assert.deepEqual(await emit(c, 'pass', { to: 'x' }), { error: 'bad-target' });
+});
+
+test('mode: seat 1 switches to free and everyone sees mode and modeBy', async () => {
+  const { socks: [a, b] } = await seated(2);
+  const seen = stateWhere(a, (s) => s.mode === 'free');
+  assert.deepEqual(await emit(b, 'mode', { mode: 'free' }), { ok: true });
+  assert.equal((await seen).modeBy, 1);
+  assert.deepEqual(await emit(a, 'mode', { mode: 'bogus' }), { error: 'bad-mode' });
+});
+
+test('free mode: keys from both build one row, guess submits it, type is refused', async () => {
+  const { socks: [a, b] } = await seated(2);
+  assert.ok((await emit(a, 'mode', { mode: 'free' })).ok);
+  assert.deepEqual(await emit(a, 'type', { current: 'cr' }), { error: 'free-mode' });
+  const both = stateWhere(a, (s) => s.current === 'cr');
+  assert.deepEqual(await emit(a, 'key', { k: 'c' }), { ok: true });
+  assert.deepEqual(await emit(b, 'key', { k: 'r' }), { ok: true });
+  assert.equal((await both).current, 'cr');
+  for (const k of 'ane') await emit(b, 'key', { k });
+  const guessed = stateWhere(a, (s) => s.guesses.length === 1);
+  assert.deepEqual(await emit(b, 'guess', {}), { ok: true });
+  assert.equal((await guessed).current, '');
+});
+
+test('key with a malformed payload answers an error and never crashes', async () => {
+  const { socks: [a] } = await seated(2);
+  assert.ok((await emit(a, 'key', { k: 5 })).error);
+  assert.ok((await emit(a, 'key')).error);
 });
