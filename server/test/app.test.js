@@ -35,9 +35,34 @@ async function client() {
   return sock;
 }
 
+// Every wait below rejects after WAIT_MS: a missed ack or state must fail the
+// test in seconds, not hang the run (node --test has no default timeout, and a
+// hung test skips afterEach, leaving the server listening).
+const WAIT_MS = 2000;
+function withTimeout(label, start) {
+  return new Promise((resolve, reject) => {
+    let cleanup = () => {};
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`timed out waiting for ${label}`));
+    }, WAIT_MS);
+    const done = (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    cleanup = start(done) ?? cleanup;
+  });
+}
+
 const emit = (sock, event, payload) =>
-  new Promise((resolve) => (payload === undefined ? sock.emit(event, resolve) : sock.emit(event, payload, resolve)));
-const nextState = (sock) => new Promise((resolve) => sock.once('state', resolve));
+  withTimeout(`ack of '${event}'`, (done) =>
+    payload === undefined ? sock.emit(event, done) : sock.emit(event, payload, done),
+  );
+const nextState = (sock) =>
+  withTimeout('next state', (done) => {
+    sock.once('state', done);
+    return () => sock.off('state', done);
+  });
 
 // Start a two-player room; both clients are seated and have drained the join broadcast.
 async function twoPlayers() {
@@ -316,14 +341,15 @@ test('a socket that drops while join is loading the room does not become a ghost
 
 // Resolves with the first state (from now on) that satisfies `pred`.
 const stateWhere = (sock, pred) =>
-  new Promise((resolve) => {
+  withTimeout('a matching state', (done) => {
     const on = (s) => {
       if (pred(s)) {
         sock.off('state', on);
-        resolve(s);
+        done(s);
       }
     };
     sock.on('state', on);
+    return () => sock.off('state', on);
   });
 
 // n clients seated in one fresh room (seat i has playerId `p${i}`).
