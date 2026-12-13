@@ -416,6 +416,17 @@ body.in-room {
   --tile: clamp(28px, min(13vw, calc((100dvh - 3 * clamp(42px, 6.6dvh, 56px) - 244px - var(--bar-h, 90px)) / 6)), 60px);
 }
 body.in-room .play { gap: 10px; }
+/* Short phones (e.g. an iPhone SE with Safari's bars, ~553px): same glass,
+   just smaller (the user's call). Once the tiles are at their 28px floor
+   the scene gives up height down to a 48px drawing (glass outline ~26px), the
+   smallest at which the face and lemon still read; the gaps tighten a little
+   too. Keys keep their size. Rooms only: solo is untouched. */
+@media (max-height: 660px) {
+  body.in-room .top { padding-bottom: 0; }
+  body.in-room .scene { min-height: 48px; padding: 0; }
+  body.in-room .play { gap: 6px; }
+  body.in-room .collab-bar { gap: 4px; }
+}
 @media (min-width: 820px) and (min-height: 620px) {
   body.in-room { --tile: clamp(40px, calc((100dvh - 330px - var(--bar-h, 90px)) / 7), 62px); }
 }
