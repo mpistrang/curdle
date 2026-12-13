@@ -532,6 +532,31 @@ $('again-btn').addEventListener('click', () => {
 });
 $('help-btn').addEventListener('click', () => $('help').showModal());
 $('stats-btn').addEventListener('click', showResult);
+$('collab-btn').addEventListener('click', () => playTogether());
+
+// ---------- play together (entry only; the screens are in collab-ui.js) ----------
+// collab-ui.js and the socket library load only when wanted, so solo never
+// depends on them. When they can't load, or there's no network, the offline
+// message comes from index.html and needs nothing else (Review Focus 4).
+
+const ROOM_CODE = /^[A-Za-z]{4}[2-9]?$/;
+
+async function playTogether(code) {
+  if (navigator.onLine === false) return $('collab-offline').showModal();
+  let ui;
+  try {
+    ui = await import('./collab-ui.js');
+  } catch {
+    return $('collab-offline').showModal();
+  }
+  ui.openCollab({ code });
+}
+
+// Choosing solo from the offline message: drop ?room= so a reload doesn't ask
+// again. Not while still in a room, which will rejoin once the network is back.
+$('collab-offline').addEventListener('close', () => {
+  if (!remote && new URLSearchParams(location.search).has('room')) history.replaceState(null, '', '/');
+});
 
 // Clicking the dimmed backdrop closes a dialog.
 document.querySelectorAll('dialog').forEach((d) => {
@@ -540,7 +565,7 @@ document.querySelectorAll('dialog').forEach((d) => {
 
 // ---------- feedback ----------
 
-function toast(message) {
+export function toast(message) {
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = message;
@@ -563,6 +588,7 @@ newGame();
 // `?guesses=one,two` plays guesses instantly on load: a development aid for
 // checking each scene state without typing.
 const preset = new URLSearchParams(location.search).get('guesses');
+const roomLink = new URLSearchParams(location.search).get('room');
 if (preset) {
   for (const g of preset.toLowerCase().split(',').slice(0, MAX_GUESSES)) {
     if (state.over || state.guesses.includes(state.answer)) break;
@@ -570,7 +596,11 @@ if (preset) {
     submit({ instant: true });
     busy = false;
   }
+} else if (ROOM_CODE.test(roomLink ?? '')) {
+  // Opened from a shared link: straight to joining, no help sheet in the way.
+  playTogether(roomLink);
 } else {
+  if (roomLink !== null) history.replaceState(null, '', '/'); // not a code: ignore it
   try {
     if (!localStorage.getItem(HELP_KEY)) {
       $('help').showModal();
