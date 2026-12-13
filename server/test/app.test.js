@@ -210,3 +210,56 @@ test('GET /api/ping answers pong with CORS for allowed origins only', async () =
   assert.equal(await other.text(), 'pong');
   assert.equal(other.headers.get('access-control-allow-origin'), null);
 });
+
+// Second-tab scenario: pa has two sockets, one leaves, pc takes the seat.
+async function staleSeatSetup() {
+  const s1 = await client();
+  const { code } = await emit(s1, 'create', { playerId: 'pa', name: 'Ann' });
+  const b = await client();
+  await emit(b, 'join', { code, playerId: 'pb', name: 'Bo' });
+  const s2 = await client();
+  assert.equal((await emit(s2, 'join', { code, playerId: 'pa', name: 'Ann' })).seat, 0);
+  assert.deepEqual(await emit(s1, 'leave'), { ok: true });
+  const c = await client();
+  assert.equal((await emit(c, 'join', { code, playerId: 'pc', name: 'Cy' })).seat, 0);
+  return { s2, c, code };
+}
+
+test('stale socket cannot act for a seat another player now holds', async () => {
+  const { s2 } = await staleSeatSetup();
+  assert.deepEqual(await emit(s2, 'guess', { word: 'crane' }), { error: 'not-in-room' });
+  assert.deepEqual(await emit(s2, 'rename', { name: 'Eve' }), { error: 'not-in-room' });
+});
+
+test('stale socket disconnecting leaves the new seat holder connected', async () => {
+  const { s2, code } = await staleSeatSetup();
+  s2.close();
+  await new Promise((r) => setTimeout(r, 50));
+  const d = await client();
+  assert.deepEqual(await emit(d, 'join', { code, playerId: 'pd', name: 'Di' }), { error: 'full' });
+});
+
+test('a socket that drops while join is loading the room does not become a ghost seat', async () => {
+  await store.save(createRoom('MILK', 'plumb', Date.now()));
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const realGet = store.get;
+  let entered;
+  const inLoad = new Promise((r) => (entered = r));
+  store.get = async (code) => {
+    entered();
+    await gate;
+    return realGet(code);
+  };
+  const a = await client();
+  a.emit('join', { code: 'MILK', playerId: 'pa', name: 'Ann' }, () => {});
+  await inLoad; // make sure the server is mid-await before the drop
+  a.close();
+  while (app.io.sockets.sockets.size > 0) await new Promise((r) => setTimeout(r, 5));
+  release();
+  await new Promise((r) => setTimeout(r, 50));
+  const b = await client();
+  const res = await emit(b, 'join', { code: 'MILK', playerId: 'pb', name: 'Bo' });
+  assert.equal(res.seat, 0);
+  assert.deepEqual(res.view.seats.map((s) => s && s.name), ['Bo', null]);
+});

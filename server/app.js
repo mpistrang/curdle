@@ -133,8 +133,18 @@ export function createCollabServer({ store, allowedOrigins, log = silentLog }) {
         reply({ error: 'not-in-room' });
         return null;
       }
+      // A second tab's `leave` can free the seat and let someone else take it;
+      // this socket must not keep acting as the new holder.
+      if (!holdsSeat(room, seat)) {
+        socket.leave(code);
+        socket.data = {};
+        reply({ error: 'not-in-room' });
+        return null;
+      }
       return { room, seat };
     }
+
+    const holdsSeat = (room, seat) => room.seats[seat]?.playerId === socket.data.playerId;
 
     function seatSocket(room, seat, playerId) {
       socket.data = { code: room.code, playerId, seat };
@@ -148,6 +158,11 @@ export function createCollabServer({ store, allowedOrigins, log = silentLog }) {
       if (socket.data.code) return reply({ error: 'already-in-room' });
 
       const code = await pickCode(isTaken);
+      // Dropped while waiting: seating now would leave a ghost marked connected.
+      if (socket.disconnected) {
+        reserved.delete(code);
+        return;
+      }
       const room = rules.createRoom(code, pickAnswer(ANSWERS), Date.now());
       rooms.set(code, room);
       reserved.delete(code);
@@ -166,6 +181,7 @@ export function createCollabServer({ store, allowedOrigins, log = silentLog }) {
       if (socket.data.code) return reply({ error: 'already-in-room' });
 
       const room = await loadRoom(code);
+      if (socket.disconnected) return; // same ghost-seat guard as create
       if (!room) return reply({ error: 'no-such-room' });
       const result = rules.join(room, playerId, clean);
       if (result.error) return reply({ error: result.error });
@@ -214,6 +230,7 @@ export function createCollabServer({ store, allowedOrigins, log = silentLog }) {
       const { code, seat, playerId } = socket.data;
       const room = code ? rooms.get(code) : undefined;
       if (!room || seat === undefined) return;
+      if (!holdsSeat(room, seat)) return; // stale: seat now belongs to someone else
       if (hasOtherLiveSocket(code, playerId, socket.id)) return;
       rules.setConnected(room, seat, false);
       commit(room);
