@@ -265,7 +265,9 @@ function renderBar(next) {
   if (view) announceChanges(view, next);
   view = next;
   const me = collab.mySeat;
-  const free = view.mode === 'free';
+  // An older server (mid-deploy) sends no mode; it only knows take-turns.
+  const mode = view.mode ?? 'turns';
+  const free = mode === 'free';
   const holder = view.turn === null ? null : view.seats[view.turn];
   const myTurn = view.turn !== null && view.turn === me;
   const live = status === 'connected';
@@ -284,9 +286,9 @@ function renderBar(next) {
     return [li];
   }));
 
-  for (const [mode, id] of [['turns', 'mode-turns-btn'], ['free', 'mode-free-btn']]) {
+  for (const [m, id] of [['turns', 'mode-turns-btn'], ['free', 'mode-free-btn']]) {
     const btn = $(id);
-    btn.setAttribute('aria-pressed', String(view.mode === mode));
+    btn.setAttribute('aria-pressed', String(mode === m));
     btn.disabled = !live;
   }
 
@@ -339,7 +341,7 @@ async function act(request) {
 }
 
 function switchMode(mode) {
-  if (!view || view.mode === mode) return;
+  if (!view || (view.mode ?? 'turns') === mode) return;
   act(() => collab.setMode(mode));
 }
 

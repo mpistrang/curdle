@@ -1,8 +1,9 @@
 // planRemoteUpdate: how a server view changes what the board shows.
 // holdKey: which keys pressed mid-flip are kept for replay.
+// showFreeGuessError: which free-mode guess errors are worth showing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planRemoteUpdate, holdKey, HELD_KEYS_MAX } from '../public/js/remote.js';
+import { planRemoteUpdate, holdKey, HELD_KEYS_MAX, showFreeGuessError } from '../public/js/remote.js';
 
 const S = (str) => [...str].map((c) => ({ c: 'correct', p: 'present', a: 'absent' })[c]);
 
@@ -207,4 +208,26 @@ test('held keys stop at the cap', () => {
   for (let i = 0; i < HELD_KEYS_MAX + 5; i++) holdKey(held, 'a');
   assert.equal(held.length, HELD_KEYS_MAX);
   assert.equal(holdKey(held, 'b'), false);
+});
+
+// ---- showFreeGuessError ----
+
+test('free guess: success shows nothing', () => {
+  assert.equal(showFreeGuessError({ ok: true }, 2, 3), false);
+  assert.equal(showFreeGuessError(null, 2, 2), false);
+});
+
+test('free guess: an error with no new guess since Enter is shown', () => {
+  assert.equal(showFreeGuessError({ error: 'too-short' }, 2, 2), true);
+  assert.equal(showFreeGuessError({ error: 'not-a-word' }, 0, 0), true);
+});
+
+test('free guess: both pressed Enter and the other guess went in first: stay quiet', () => {
+  // The state broadcast (3 guesses) beat our too-short ack for the emptied row.
+  assert.equal(showFreeGuessError({ error: 'too-short' }, 2, 3), false);
+  assert.equal(showFreeGuessError({ error: 'not-a-word' }, 2, 3), false);
+});
+
+test('free guess: a new word (fewer guesses) does not hide a real error', () => {
+  assert.equal(showFreeGuessError({ error: 'too-short' }, 4, 0), true);
 });

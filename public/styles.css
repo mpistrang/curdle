@@ -406,10 +406,15 @@ button:focus-visible, .key:focus-visible { outline: 3px solid var(--ink); outlin
 /* In a room the bar sits above the board. Its height varies (up to four
    players, the holder's Pass buttons), so collab-ui.js measures it into
    --bar-h and the tiles shrink to match; small phones still fit without
-   scrolling. 376px is everything else (header, the scene at ~90px, gaps,
-   keyboard); the six rows and their gaps share what's left. */
-body.in-room { --tile: clamp(28px, min(13vw, calc((100dvh - 376px - var(--bar-h, 80px)) / 6)), 60px); }
-body.in-room .scene { min-height: 44px; }
+   scrolling. 356px is everything else (header, ~70px kept for the scene,
+   gaps, keyboard); the six rows and their gaps share what's left. */
+body.in-room { --tile: clamp(28px, min(13vw, calc((100dvh - 356px - var(--bar-h, 80px)) / 6)), 60px); }
+/* The glass is decoration: in a room it gives up its height before the tiles
+   (never below 28px) or the bar's 40px buttons do. On a small phone with four
+   players and the Pass buttons that leaves only a sliver, so the glass hides
+   rather than show a few stray pixels of it. */
+body.in-room .scene { min-height: 0; container-type: size; }
+@container (max-height: 40px) { .scene svg { display: none; } }
 @media (min-width: 820px) and (min-height: 620px) {
   body.in-room { --tile: clamp(40px, calc((100dvh - 330px - var(--bar-h, 80px)) / 7), 62px); }
 }
@@ -417,6 +422,9 @@ body.in-room .scene { min-height: 44px; }
 
 .btn.small { padding: 5px 12px; font-size: 0.9rem; border-width: 2px; }
 .btn.big { width: 100%; padding: 14px 18px; font-size: 1.2rem; }
+/* Grandparents on phones: every button in the room bar is at least 40px tall
+   (mode switch, Share, Leave, Take the turn, Pass to …). */
+.collab-bar .btn.small { min-height: 40px; }
 
 .collab-bar {
   width: 100%;

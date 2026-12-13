@@ -3,7 +3,7 @@ import {
   WORD_LENGTH, MAX_GUESSES, scoreGuess, keyStates, pickAnswer,
   emptyStats, recordResult, shareText,
 } from './game.js';
-import { planRemoteUpdate, holdKey } from './remote.js';
+import { planRemoteUpdate, holdKey, showFreeGuessError } from './remote.js';
 
 // ---------- timing (ms), kept in step with styles.css ----------
 const FLIP_STAGGER = 280;
@@ -455,13 +455,16 @@ function freeKey(key) {
 }
 
 // The server guesses its own row, so wait until it has all our keys first.
+// If someone else's Enter got there first, ours fails on the emptied row; the
+// guess count shows it, and that stale error stays quiet (showFreeGuessError).
 async function freeGuess() {
   const r = remote;
+  const guessesAtEnter = r.latest?.guesses.length ?? 0;
   r.guessing = true; // keys typed meanwhile wouldn't make it into this guess
   if (r.pendingKeys > 0) await new Promise((resolve) => r.keysSettled.push(resolve));
   const ack = remote === r ? await r.sender.guess('') : null;
   r.guessing = false;
-  if (remote !== r || !ack?.error) return;
+  if (remote !== r || !showFreeGuessError(ack, guessesAtEnter, r.latest?.guesses.length ?? 0)) return;
   if (!state.over) reject(GUESS_ERRORS[ack.error] ?? 'That guess didn’t go through. Try again.');
 }
 

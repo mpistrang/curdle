@@ -89,7 +89,9 @@ export function leave(room, seat) {
   const order = room.seats.map((_, i) => (seat + 1 + i) % room.seats.length);
   const next = order.find((i) => room.seats[i]?.connected) ?? order.find((i) => room.seats[i]);
   room.turn = next ?? null;
-  room.current = '';
+  // Take turns: the half-typed row was the leaver's, so it goes with them.
+  // Free for all: the row is everyone's, so it stays for whoever is left.
+  if (!isFree(room)) room.current = '';
 }
 
 export function rename(room, seat, name) {

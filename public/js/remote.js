@@ -79,3 +79,20 @@ export function holdKey(held, key) {
   held.push(key);
   return true;
 }
+
+/**
+ * Free for all: whether a guess's error ack should be shown. When two players
+ * press Enter together, the server takes the first guess and clears the row,
+ * so the second is scored on an empty row and comes back 'too-short'. By then
+ * that player's screen is already flipping the first guess, and a toast and
+ * shake would land on the next, empty row. So once the guess count has grown
+ * since Enter was pressed, someone's guess went in and the error is stale.
+ *
+ * @param ack            The guess ack ({ error } on failure), or null.
+ * @param guessesAtEnter remote.latest.guesses.length when Enter was pressed.
+ * @param guessesNow     remote.latest.guesses.length when the ack arrived.
+ */
+export function showFreeGuessError(ack, guessesAtEnter, guessesNow) {
+  if (!ack?.error) return false;
+  return !(guessesNow > guessesAtEnter);
+}

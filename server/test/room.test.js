@@ -128,6 +128,21 @@ test('leaving hands the turn over', () => {
   assert.equal(r.seats[0], null);
 });
 
+test('leaving as holder clears the row in take-turns but keeps the shared row in free', () => {
+  const r = twoPlayers();
+  r.current = 'lem';
+  leave(r, 0);
+  assert.equal(r.current, '');
+
+  const f = twoPlayers();
+  setMode(f, 0, 'free');
+  key(f, 0, 'l');
+  key(f, 1, 'e');
+  leave(f, 0); // seat 0 still holds the (unused) turn in free mode
+  assert.equal(f.turn, 1);
+  assert.equal(f.current, 'le');
+});
+
 test('leaving as the last player leaves no turn, and the next joiner gets it', () => {
   const r = createRoom('FROG', 'lemon', 0);
   join(r, 'a', 'Kid');
