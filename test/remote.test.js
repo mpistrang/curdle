@@ -1,7 +1,8 @@
 // planRemoteUpdate: how a server view changes what the board shows.
+// holdKey: which keys pressed mid-flip are kept for replay.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planRemoteUpdate } from '../public/js/remote.js';
+import { planRemoteUpdate, holdKey, HELD_KEYS_MAX } from '../public/js/remote.js';
 
 const S = (str) => [...str].map((c) => ({ c: 'correct', p: 'present', a: 'absent' })[c]);
 
@@ -183,4 +184,27 @@ test('turns mode ignores pendingKeys; a view without mode is turns', () => {
   const local = { guesses: [], scores: [], over: false, turn: 0, pendingKeys: 3 };
   assert.equal(planRemoteUpdate(local, view({ turn: 0, current: 'cr' }), 1).current, 'cr');
   assert.equal(planRemoteUpdate(local, view({ mode: 'turns', turn: 0, current: 'cr' }), 0).current, null);
+});
+
+// ---------- keys held mid-flip ----------
+
+test('keys pressed mid-flip are held in order, Enter included after letters', () => {
+  const held = [];
+  for (const k of ['c', 'r', 'Backspace', 'a', 'Enter']) assert.equal(holdKey(held, k), true);
+  assert.deepEqual(held, ['c', 'r', 'Backspace', 'a', 'Enter']);
+});
+
+test('an Enter before any held letter is dropped (a repeat of the guessing Enter)', () => {
+  const held = [];
+  assert.equal(holdKey(held, 'Enter'), false);
+  assert.equal(holdKey(held, 'Backspace'), true);
+  assert.equal(holdKey(held, 'Enter'), false);
+  assert.deepEqual(held, ['Backspace']);
+});
+
+test('held keys stop at the cap', () => {
+  const held = [];
+  for (let i = 0; i < HELD_KEYS_MAX + 5; i++) holdKey(held, 'a');
+  assert.equal(held.length, HELD_KEYS_MAX);
+  assert.equal(holdKey(held, 'b'), false);
 });

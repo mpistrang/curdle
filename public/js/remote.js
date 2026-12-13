@@ -59,3 +59,23 @@ export function planRemoteUpdate(local, view, mySeat) {
     finish: view.over && !wasOver ? { won: view.won } : null,
   };
 }
+
+// Keys pressed while a row is flipping. The bar already says whose turn it is
+// (or "Playing together") as the flip starts, so a player who types straight
+// away must not lose letters: app.js holds them here and replays them through
+// the usual key path once the flip and any waiting view are drawn, so the
+// turn and mode checks see the new view. Capped: a row is five letters and an
+// Enter, so a few spares cover Backspace without letting mashing pile up.
+export const HELD_KEYS_MAX = 10;
+
+/**
+ * Adds `key` to `held` unless it's full. An Enter before any held letter is
+ * dropped: it's a repeat of the Enter that started the flip, and replayed it
+ * would only submit a half-typed row. Returns whether the key was kept.
+ */
+export function holdKey(held, key) {
+  if (held.length >= HELD_KEYS_MAX) return false;
+  if (key === 'Enter' && !held.some((k) => /^[a-z]$/.test(k))) return false;
+  held.push(key);
+  return true;
+}

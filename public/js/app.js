@@ -3,7 +3,7 @@ import {
   WORD_LENGTH, MAX_GUESSES, scoreGuess, keyStates, pickAnswer,
   emptyStats, recordResult, shareText,
 } from './game.js';
-import { planRemoteUpdate } from './remote.js';
+import { planRemoteUpdate, holdKey } from './remote.js';
 
 // ---------- timing (ms), kept in step with styles.css ----------
 const FLIP_STAGGER = 280;
@@ -118,7 +118,12 @@ function buildKeyboard() {
 // ---------- input ----------
 
 function handleKey(key) {
-  if (busy) return;
+  if (busy) {
+    // Solo drops keys mid-flip as always; in a room they're held and replayed
+    // after the flip (see replayHeldKeys), since the bar already invites typing.
+    if (remote) holdKey(remote.held, key);
+    return;
+  }
   if (remote) return remoteKey(key);
   if (state.over) {
     if (key === 'Enter') startOver();
@@ -295,6 +300,8 @@ export function enterRemote(sender, mySeat) {
     latest: null,     // newest view received, applied or not (its `mode` rules input)
     pendingKeys: 0,   // free mode: keys sent and not yet acked
     keysSettled: [],  // free mode: resolvers waiting for pendingKeys to reach 0
+    held: [],         // keys pressed mid-flip, replayed once it's drawn
+    replaying: false, // replayHeldKeys is running: it sends one echo at the end
   };
   $('result').close();
   clearRemoteBoard();
@@ -336,6 +343,7 @@ export function applyRemoteState(view) {
   if (plan.reset) {
     $('result').close();
     clearRemoteBoard();
+    remote.held = []; // typed for the old word
   }
   // Catching up on join or rejoin: show the board as it is, no slow replay.
   const instant = !remote.synced;
@@ -373,6 +381,23 @@ function settleRemote(plan, view, instant) {
     remote.pending = null;
     applyRemoteState(next);
   }
+  replayHeldKeys();
+}
+
+// Keys held mid-flip go through the normal path now that the newest view is
+// drawn, so a key for someone else's turn still gets "Wait for your turn" and
+// free-mode keys go to the server. Waits if that view started another flip.
+function replayHeldKeys() {
+  if (!remote || busy || remote.held.length === 0) return;
+  const before = state.current;
+  remote.replaying = true;
+  for (const key of remote.held.splice(0)) remoteKey(key);
+  remote.replaying = false;
+  // Take turns echoes the row with volatile emits, and ones sent back to back
+  // can be dropped, so the replayed letters go out as one.
+  if (remote.latest?.mode !== 'free' && !remote.guessing && state.current !== before) {
+    remote.sender.type(state.current);
+  }
 }
 
 function showRemoteCurrent(current) {
@@ -396,7 +421,7 @@ function remoteKey(key) {
     return;
   }
   if (key === 'Enter') return remoteGuess();
-  if (editCurrent(key)) remote.sender.type(state.current);
+  if (editCurrent(key) && !remote.replaying) remote.sender.type(state.current);
 }
 
 async function remoteGuess() {
