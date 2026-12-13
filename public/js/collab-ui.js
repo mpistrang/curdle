@@ -1,5 +1,7 @@
 // Collab screens: the "Play together" sheet (name, start/join, waiting,
-// errors) and the in-room bar above the board. Loaded on demand by app.js, so
+// errors, and the in-room menu: share, mode, rename, leave) and the in-room
+// bar above the board (room code, tappable names, one banner). Loaded on
+// demand by app.js, so
 // solo play never needs this file or the socket library behind it.
 // All names and codes are untrusted: they only ever go in via textContent.
 
@@ -25,7 +27,7 @@ const MESSAGES = {
   'not-your-turn': "It's not your turn.",
   'holder-is-here': "They're still here, so it's still their turn.",
   'no-one-to-pass-to': 'There is no one to pass to yet.',
-  'choose-who': 'Tap who to pass to.',
+  'choose-who': 'Tap a name to pass.',
   'bad-target': "They're not here right now. Pick someone else.",
   'free-mode': "Everyone's typing together now, so there are no turns.",
   'bad-mode': "That didn't switch. Try again?",
@@ -253,8 +255,9 @@ function forgetRoom() {
 
 const MODE_NAMES = { turns: 'Take turns', free: 'Free for all' };
 
-// The bar's height changes with the players and the Pass buttons; styles.css
-// sizes the tiles from it so the board and keyboard still fit on a phone.
+// The bar's height changes with the players (their names wrap onto a second
+// line on a narrow phone) and the banner; styles.css sizes the tiles from it
+// so the glass, board and keyboard still fit.
 new ResizeObserver(() => {
   document.body.style.setProperty('--bar-h', `${bar.offsetHeight}px`);
 }).observe(bar);
@@ -272,17 +275,37 @@ function renderBar(next) {
   const myTurn = view.turn !== null && view.turn === me;
   const live = status === 'connected';
   const others = view.seats.flatMap((seat, i) => (seat && i !== me ? [{ ...seat, i }] : []));
+  const alone = others.length === 0;
+  // Turns change hands by tapping names, not Pass/Take buttons: on my turn
+  // another player's name passes to them (only if they're here); on anyone
+  // else's turn my own name takes it. Never in Free for all or once it's over.
+  const turns = live && !free && !view.over && !alone;
+  const canPass = turns && myTurn && others.some((o) => o.connected);
+  const canTake = turns && !myTurn;
 
   $('room-code').textContent = view.code;
   $('players').replaceChildren(...view.seats.flatMap((seat, i) => {
     if (!seat) return [];
+    const mine = i === me;
     const li = document.createElement('li');
-    li.className = seat.connected ? 'here' : 'away';
-    li.textContent = i === me ? `${seat.name} (you)` : seat.name;
-    const note = document.createElement('span');
-    note.className = 'visually-hidden';
-    note.textContent = seat.connected ? ', here' : ', away';
-    li.append(note);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `player ${seat.connected ? 'here' : 'away'}`;
+    btn.textContent = mine ? `${seat.name} (you)` : seat.name;
+    let action = null;
+    if (mine && canTake) {
+      action = () => collab.take();
+      btn.setAttribute('aria-label', 'Take the turn');
+    } else if (!mine && canPass && seat.connected) {
+      action = () => collab.pass(i);
+      btn.setAttribute('aria-label', `Pass to ${seat.name}`);
+    } else {
+      btn.setAttribute('aria-label', `${btn.textContent}, ${seat.connected ? 'here' : 'away'}`);
+    }
+    // A name that does nothing right now reads as plain text, out of the tab order.
+    btn.disabled = !action;
+    if (action) btn.addEventListener('click', () => act(action));
+    li.append(btn);
     return [li];
   }));
 
@@ -296,27 +319,14 @@ function renderBar(next) {
   // Paused (hidden or idle a while): collab.js resumes on any key or tap.
   if (status === 'paused') text = 'Paused — tap to carry on';
   else if (!live) text = 'Reconnecting…';
-  else if (others.length === 0) text = 'Waiting for someone to join…';
+  else if (alone) text = 'Waiting for someone to join…';
   else if (free) text = 'Playing together';
-  else if (myTurn) text = 'Your turn!';
-  else text = holder ? `${holder.name}'s turn` : '…';
+  else if (myTurn) text = canPass ? 'Your turn! Tap a name to pass' : 'Your turn!';
+  else if (!holder) text = '…';
+  else text = canTake ? `${holder.name}'s turn — tap your name to take over` : `${holder.name}'s turn`;
   $('turn-text').textContent = text;
   $('turn-banner').classList.toggle('mine', live && (myTurn || free));
-
-  // Only players who are here can be passed to; with nobody here, no buttons.
-  const passTo = live && !free && myTurn && !view.over ? others.filter((o) => o.connected) : [];
-  $('pass-row').replaceChildren(...passTo.map(({ name, i }) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn small';
-    btn.textContent = `Pass to ${name}`;
-    btn.addEventListener('click', () => act(() => collab.pass(i)));
-    return btn;
-  }));
-  $('pass-row').hidden = passTo.length === 0;
-  $('turn-banner').classList.toggle('many', passTo.length > 1);
-  // Any time it isn't mine in Take turns, even if the holder is here.
-  $('take-btn').hidden = !(live && !free && !myTurn && !view.over && others.length > 0);
+  $('share-banner-btn').hidden = !(live && alone);
 }
 
 // Notes for what changed between two consecutive views; never about me.
@@ -340,14 +350,16 @@ async function act(request) {
   if (ack?.error) toast(say(ack.error));
 }
 
+// The menu's choices close it first: toasts (errors, "Link copied") sit under
+// an open dialog, and one tap straight back to the glass suits small hands.
 function switchMode(mode) {
+  sheet.close();
   if (!view || (view.mode ?? 'turns') === mode) return;
   act(() => collab.setMode(mode));
 }
 
 $('mode-turns-btn').addEventListener('click', () => switchMode('turns'));
 $('mode-free-btn').addEventListener('click', () => switchMode('free'));
-$('take-btn').addEventListener('click', () => act(() => collab.take()));
 
 $('leave-btn').addEventListener('click', () => {
   const c = collab;
@@ -355,11 +367,19 @@ $('leave-btn').addEventListener('click', () => {
   collab = null;
   status = null;
   forgetRoom();
+  sheet.close(); // with no room left, its close handler just tidies up
   // Tell the server, then hang up; neither should hold up going back to solo.
   c?.leave().finally(() => c.disconnect());
 });
 
-$('share-room-btn').addEventListener('click', async () => {
+// From the banner while alone, or from the menu any time.
+$('share-banner-btn').addEventListener('click', share);
+$('share-room-btn').addEventListener('click', () => {
+  sheet.close();
+  share();
+});
+
+async function share() {
   const code = view?.code;
   if (!code) return;
   const url = `${location.origin}/?room=${code}`;
@@ -377,4 +397,4 @@ $('share-room-btn').addEventListener('click', async () => {
   } catch {
     toast(`Couldn't copy. The room code is ${code}`);
   }
-});
+}
